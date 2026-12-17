@@ -31,6 +31,7 @@ Then open <http://localhost:8000/docs> for the interactive API docs, or check <h
 | `make typecheck` | mypy in strict mode |
 | `make arch` | import-linter: check the layer rules |
 | `make test` | pytest with coverage (minimum 90%) |
+| `make cov-domain` | Check the domain package is 100% covered (run after `make test`) |
 | `make check` | All of the above, in the same order as CI |
 | `make hooks` | Install the pre-commit hooks (Ruff and mypy before each commit) |
 
@@ -48,7 +49,7 @@ Settings are read from environment variables prefixed with `RIVER_LEVELS_`, or f
 
 ```
 src/river_levels/
-├── domain/          # entities, value objects, events: no framework imports
+├── domain/          # entities, value objects and domain errors: no framework imports
 ├── service_layer/   # use cases, message bus, unit of work
 ├── adapters/        # database and Environment Agency API implementations
 ├── entrypoints/api/ # FastAPI app, routes and response schemas
@@ -60,7 +61,8 @@ Dependencies point inward: `entrypoints` → `service_layer` / `adapters` → `d
 ## Roadmap
 
 - [x] Phase 0: project skeleton, tooling and CI
-- [ ] Phase 1: domain model and persistence
+- [x] Phase 1a: domain model (decisions recorded in [docs/adr/](docs/adr/))
+- [ ] Phase 1b: persistence
 - [ ] Phase 2: ingestion from the Environment Agency
 - [ ] Phase 3: read API for the frontend
 - [ ] Phase 4: events and alerts
@@ -68,4 +70,4 @@ Dependencies point inward: `entrypoints` → `service_layer` / `adapters` → `d
 
 ## How this project is built
 
-This project is developed with AI assistance (Claude).[docs/](docs/).
+This project is developed with AI assistance (Claude). The plan, feature specs and design decisions are in [docs/](docs/).

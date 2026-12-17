@@ -11,7 +11,7 @@ This document is the plan. It describes what will be built, how it is structured
 The project has two goals.
 
 1. **A useful service.** Give the React frontend one fast, stable API for river monitoring stations, their latest levels, recent history, and whether each river is low, normal or high against its typical range. The upstream Environment Agency API is open and rich, but it is shaped around linked data rather than a UI, its history window is short, and it has no notion of "has this station just gone high?". This backend owns that.
-2. **A demonstration of architecture.** The codebase applies the patterns from *Architecture Patterns with Python* ("Cosmic Python"): domain-driven design, a pure domain model, the repository and unit of work patterns, a service layer, and event-driven handlers. The domain is small enough to read in one sitting and real enough that the patterns earn their place.
+2. **A clear, testable architecture.** The codebase applies the patterns from *Architecture Patterns with Python* ("Cosmic Python"): domain-driven design, a pure domain model, the repository and unit of work patterns, a service layer, and event-driven handlers. The domain is small enough to read in one sitting and real enough that the patterns earn their place.
 
 Out of scope for now: LLM features, cloud hosting (Azure or otherwise), authentication for end users.
 
