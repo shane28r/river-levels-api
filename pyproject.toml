@@ -87,7 +87,7 @@ name = "Layered architecture"
 type = "layers"
 layers = [
     "river_levels.entrypoints",
-    "river_levels.service_layer | river_levels.adapters",
+    "river_levels.service_layer | river_levels.adapters | river_levels.views",
     "river_levels.domain",
 ]
 
@@ -106,9 +106,19 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Entrypoints reach the database only through adapters"
+name = "Entrypoints reach the database only through adapters or views"
 type = "forbidden"
 source_modules = ["river_levels.entrypoints"]
 forbidden_modules = ["sqlalchemy", "psycopg"]
-# Entrypoints may use adapters, which use SQLAlchemy; only direct imports are banned.
+# Entrypoints may use adapters and views, which use SQLAlchemy; only direct imports are banned.
 allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Read model DTOs, port and mapping are framework-free"
+type = "forbidden"
+source_modules = [
+    "river_levels.views.dtos",
+    "river_levels.views.port",
+    "river_levels.views.mapping",
+]
+forbidden_modules = ["sqlalchemy", "psycopg", "fastapi", "pydantic", "river_levels.config"]

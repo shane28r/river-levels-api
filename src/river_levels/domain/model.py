@@ -12,16 +12,16 @@ from enum import StrEnum
 from river_levels.domain.exceptions import InvalidDomainValueError, MeasureNotFoundError
 
 
-def _require_text(field_name: str, value: str) -> None:
+def require_text(field_name: str, value: str) -> None:
     """Reject empty or whitespace-only strings. The value is kept as given, not stripped."""
     if not value.strip():
         raise InvalidDomainValueError(f"{field_name} must not be blank: got {value!r}")
 
 
-def _require_optional_text(field_name: str, value: str | None) -> None:
+def require_optional_text(field_name: str, value: str | None) -> None:
     """Allow `None` for missing, but reject a blank string used as a stand-in for it."""
     if value is not None:
-        _require_text(field_name, value)
+        require_text(field_name, value)
 
 
 def _require_finite(field_name: str, value: float) -> None:
@@ -122,12 +122,12 @@ class Measure:
     value_type: str | None = None
 
     def __post_init__(self) -> None:
-        _require_text("Measure.id", self.id)
-        _require_text("Measure.parameter", self.parameter)
-        _require_optional_text("Measure.qualifier", self.qualifier)
-        _require_optional_text("Measure.datum_type", self.datum_type)
-        _require_optional_text("Measure.unit", self.unit)
-        _require_optional_text("Measure.value_type", self.value_type)
+        require_text("Measure.id", self.id)
+        require_text("Measure.parameter", self.parameter)
+        require_optional_text("Measure.qualifier", self.qualifier)
+        require_optional_text("Measure.datum_type", self.datum_type)
+        require_optional_text("Measure.unit", self.unit)
+        require_optional_text("Measure.value_type", self.value_type)
         # bool is a subclass of int, so True would otherwise pass as a one-second period.
         if self.period_seconds is not None and (
             isinstance(self.period_seconds, bool) or self.period_seconds <= 0
@@ -152,12 +152,12 @@ class Station:
     measures: tuple[Measure, ...] = ()
 
     def __post_init__(self) -> None:
-        _require_text("Station.reference", self.reference)
-        _require_text("Station.label", self.label)
-        _require_optional_text("Station.town", self.town)
-        _require_optional_text("Station.river_name", self.river_name)
-        _require_optional_text("Station.ea_area", self.ea_area)
-        _require_optional_text("Station.ea_region", self.ea_region)
+        require_text("Station.reference", self.reference)
+        require_text("Station.label", self.label)
+        require_optional_text("Station.town", self.town)
+        require_optional_text("Station.river_name", self.river_name)
+        require_optional_text("Station.ea_area", self.ea_area)
+        require_optional_text("Station.ea_region", self.ea_region)
         # Copy into a tuple, so a list passed by the caller can't be changed afterwards.
         # object.__setattr__ is the standard way to set a field on a frozen dataclass.
         object.__setattr__(self, "measures", tuple(self.measures))
@@ -211,5 +211,5 @@ class DailyReading:
             raise InvalidDomainValueError(
                 f"DailyReading.day must be a date, not a datetime: got {self.day!r}"
             )
-        _require_text("DailyReading.measure_id", self.measure_id)
+        require_text("DailyReading.measure_id", self.measure_id)
         _require_finite("DailyReading.max_value", self.max_value)

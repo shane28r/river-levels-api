@@ -19,9 +19,9 @@ An accepted ADR is not edited to change its decision. A later decision gets a ne
 |---|---|---|
 | [0001](0001-float-for-measurements.md) | `float` for measured values | Accepted |
 | [0002](0002-read-the-java-schema.md) | Read the Java ingestor's schema | Accepted |
+| [0003](0003-read-model-dtos.md) | Read model: views return DTOs | Accepted |
 | – | Imperative SQLAlchemy mapping over declarative | To be written |
 | – | Readings outside the `Station` aggregate's in-memory state | To be written |
 | – | Synchronous service layer and database access to start | To be written |
 | – | Idempotent ingestion through a composite primary key and `ON CONFLICT DO NOTHING` | To be written |
 | – | Cursor pagination over offset pagination | To be written |
-| – | Light CQRS: views for reads, aggregates for writes | To be written |
