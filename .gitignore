@@ -1,23 +1,36 @@
 # Python
 __pycache__/
 *.py[cod]
+*.egg-info/
 .venv/
+venv/
 dist/
 build/
 
-# Tool caches
+# Tool caches and reports
 .mypy_cache/
+.dmypy.json
 .ruff_cache/
 .pytest_cache/
 .import_linter_cache/
 .coverage
+.coverage.*
 coverage.xml
 htmlcov/
 
-# Local configuration (may contain secrets)
+# Local configuration and secrets (.env.example stays tracked)
 .env
+.env.*
+!.env.example
+
+# Claude Code: personal settings stay local, shared ones are committed
+.claude/settings.local.json
+
+# Logs
+*.log
 
 # Editors and OS
 .idea/
 .vscode/
+*.swp
 .DS_Store
