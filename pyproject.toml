@@ -6,7 +6,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168.1",
+    "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
+    "sqlalchemy>=2.1.10",
     "uvicorn[standard]>=0.58.0",
 ]
 
@@ -39,6 +41,10 @@ ignore = ["ANN401"]
 [tool.ruff.lint.per-file-ignores]
 # assert is how pytest expresses expectations.
 "tests/**" = ["S101"]
+
+[tool.ruff.lint.isort]
+# Test helpers are imported as tests.<folder>.<module>; keep them with the first-party imports.
+known-first-party = ["river_levels", "tests"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -98,3 +104,11 @@ forbidden_modules = [
     "httpx2",
     "river_levels.config",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Entrypoints reach the database only through adapters"
+type = "forbidden"
+source_modules = ["river_levels.entrypoints"]
+forbidden_modules = ["sqlalchemy", "psycopg"]
+# Entrypoints may use adapters, which use SQLAlchemy; only direct imports are banned.
+allow_indirect_imports = true

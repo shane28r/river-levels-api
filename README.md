@@ -30,7 +30,8 @@ Then open <http://localhost:8000/docs> for the interactive API docs, or check <h
 | `make format` | Apply Ruff fixes and formatting |
 | `make typecheck` | mypy in strict mode |
 | `make arch` | import-linter: check the layer rules |
-| `make test` | pytest with coverage (minimum 90%) |
+| `make test` | Unit tests with coverage (minimum 90%); no database needed |
+| `make test-integration` | Integration tests against PostgreSQL (see [Integration tests](#integration-tests)) |
 | `make cov-domain` | Check the domain package is 100% covered (run after `make test`) |
 | `make check` | All of the above, in the same order as CI |
 | `make hooks` | Install the pre-commit hooks (Ruff and mypy before each commit) |
@@ -44,6 +45,47 @@ Settings are read from environment variables prefixed with `RIVER_LEVELS_`, or f
 | `RIVER_LEVELS_ENVIRONMENT` | `local` | `local`, `test` or `production` |
 | `RIVER_LEVELS_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
 | `RIVER_LEVELS_CORS_ORIGINS` | `["http://localhost:5173"]` | Origins allowed to call the API from a browser |
+| `RIVER_LEVELS_DATABASE_URL` | `postgresql+psycopg://localhost:5432/river_levels` | The PostgreSQL database to read. Kept secret in logs and reprs. A plain `postgresql://` URL works too |
+| `RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS` | `5` | How long a connection attempt waits before giving up |
+| `RIVER_LEVELS_TEST_DATABASE_URL` | none | Integration tests only: the server where they create their throwaway database |
+
+## Database
+
+The data comes from a separate Java ingestor, which loads Environment Agency readings into a PostgreSQL 18 database called `river_levels` and owns its schema. This API only reads that database, through read-only transactions, so PostgreSQL rejects any write it attempts. In production, also give it a database role with only `SELECT` on these tables. See [ADR 0002](docs/adr/0002-read-the-java-schema.md).
+
+To run the API against your local copy, put the full URL, with credentials, in `.env`:
+
+```bash
+RIVER_LEVELS_DATABASE_URL=postgresql://postgres:<password>@localhost:5432/river_levels
+```
+
+The API starts even when the database is down. `GET /health` reports that the process is up, and `GET /health/ready` returns 200 when the database answers and 503 when it doesn't.
+
+`db/schema.sql` is the ingestor's schema, dumped with `pg_dump --schema-only`. Don't edit it by hand: re-dump it with the command in its header when the Java entities change. `db/seed.sql` is small, hand-written test data; the comment at its top lists the awkward cases it covers.
+
+## Integration tests
+
+Integration tests live in `tests/integration/` and need a PostgreSQL server. Each run creates a database called `river_levels_test_<random>`, loads `db/schema.sql` and `db/seed.sql` into it, runs every test inside a transaction that is rolled back, and drops that database at the end. It never touches any other database, so it is safe to point at the server that holds your real data.
+
+1. Set `RIVER_LEVELS_TEST_DATABASE_URL` in `.env` to a maintenance database on the server, such as `postgres`:
+
+   ```bash
+   RIVER_LEVELS_TEST_DATABASE_URL=postgresql://postgres:<password>@localhost:5432/postgres
+   ```
+
+   The user only needs the right to create and drop its own databases (`CREATEDB`). The default `postgres` user has it.
+
+2. Run `make test-integration`.
+
+If the server can't be reached, the tests fail with a message naming the setting; they are never skipped. No `psql` client is needed: the tests load the SQL files themselves. CI runs the same tests against a `postgres:18` service container.
+
+If a run is killed before it finishes, a `river_levels_test_*` database can be left behind. List and drop leftovers with (for a server in Docker; otherwise run the SQL in any client):
+
+```bash
+docker exec <container> psql -U postgres -Atc "SELECT format('DROP DATABASE %I;', datname) FROM pg_database WHERE datname LIKE 'river\_levels\_test\_%'"
+```
+
+Check the list, then run the `DROP DATABASE` lines it prints.
 
 ## Project layout
 
@@ -62,7 +104,7 @@ Dependencies point inward: `entrypoints` → `service_layer` / `adapters` → `d
 
 - [x] Phase 0: project skeleton, tooling and CI
 - [x] Phase 1a: domain model (decisions recorded in [docs/adr/](docs/adr/))
-- [ ] Phase 1b: persistence
+- [ ] Phase 1b: persistence (database connection and test setup done; read queries next)
 - [ ] Phase 2: ingestion from the Environment Agency
 - [ ] Phase 3: read API for the frontend
 - [ ] Phase 4: events and alerts

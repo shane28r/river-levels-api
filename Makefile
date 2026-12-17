@@ -1,4 +1,4 @@
-.PHONY: install hooks lint format typecheck arch test cov-domain check run
+.PHONY: install hooks lint format typecheck arch test test-integration cov-domain check run
 
 install:
 	uv sync
@@ -20,8 +20,13 @@ typecheck:
 arch:
 	uv run lint-imports
 
+# Tests that need no services. Integration tests run in their own target and CI job.
 test:
-	uv run pytest --cov --cov-report=term-missing
+	uv run pytest -m "not integration" --cov --cov-report=term-missing
+
+# Needs RIVER_LEVELS_TEST_DATABASE_URL pointing at a PostgreSQL server (see README).
+test-integration:
+	uv run pytest -m integration
 
 # The domain is pure logic, so it must be fully covered. Reads the data that `test` wrote.
 cov-domain:

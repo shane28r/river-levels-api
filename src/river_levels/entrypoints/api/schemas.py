@@ -11,3 +11,10 @@ class HealthResponse(BaseModel):
     status: Literal["ok"]
     version: str
     environment: str
+
+
+class ReadinessResponse(BaseModel):
+    """Whether the API can serve requests, with the result of each dependency check."""
+
+    status: Literal["ready", "not_ready"]
+    checks: dict[str, Literal["ok", "unavailable"]]

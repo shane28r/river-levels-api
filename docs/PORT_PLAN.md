@@ -2,7 +2,7 @@
 
 This plan breaks the port of the Java river levels **API** into small features. Each feature ships as its own branch and pull request. Each section below is a self-contained brief that one agent can pick up on its own.
 
-Written 2026-12-17. The Java source is at `/Users/shanereynolds/Projects/Java/river-levels-combined`. Treat it as read-only reference.
+Written 2026-12-17. The Java source is the `river-levels-combined` repository. Treat it as read-only reference.
 
 ---
 
@@ -20,9 +20,9 @@ Written 2026-12-17. The Java source is at `/Users/shanereynolds/Projects/Java/ri
 | `CreateTestDatabase`, `DatabaseWriter` | Use small SQL seed data and factories instead |
 | `GET /version` | Fold the version into `/health` if it is wanted |
 
-**Assumptions, still open with Shane:**
+**Decisions (Shane, 2026-12-17):**
 
-1. The Java ingestor keeps writing the database. The Python service reads the existing tables and does **not** own the schema for now. Alembic comes later (see section 4).
+1. The Java ingestor keeps writing the database. The Python service reads the existing tables through read-only sessions and does **not** own the schema for now. Alembic comes later (see section 4 and ADR 0002).
 2. New endpoints live under `/api/v1` and follow `docs/OVERVIEW.md`. The React frontend gets updated to call them, and the old Java paths are not kept.
 
 If either changes, update this file before starting feature 3.
@@ -31,7 +31,7 @@ If either changes, update this file before starting feature 3.
 
 ## 2. What the Java API does today
 
-Spring Boot, Spring Data JPA, PostgreSQL. Source: `river-levels-api/src/main/java/sr/riverlevels/api/` and the entities in `river-levels-model/src/main/java/sr/riverlevels/model/`.
+Spring Boot, Spring Data JPA, PostgreSQL 18. Source: `river-levels-api/src/main/java/sr/riverlevels/api/` and the entities in `river-levels-model/src/main/java/sr/riverlevels/model/`.
 
 | Java endpoint | Behaviour |
 |---|---|
@@ -42,7 +42,7 @@ Spring Boot, Spring Data JPA, PostgreSQL. Source: `river-levels-api/src/main/jav
 
 All endpoints use `@CrossOrigin`.
 
-### Tables (inferred from the JPA entities; Hibernate `ddl-auto` built them)
+### Tables (Hibernate `ddl-auto` built them; confirmed by the dump in `db/schema.sql`)
 
 | Table | Columns |
 |---|---|
@@ -50,9 +50,13 @@ All endpoints use `@CrossOrigin`.
 | `station_reading_type` | `id`, `measure`, `parameter`, `qualifier`, `datum_type`, `period`, `unit_name`, `value_type`, `station_id` |
 | `station_reading` | `id`, `station_id` (FK), `station_reading_type_id` (FK), `station_reading` (double), `time_stamp` |
 | `processed_file` | `id`, `file_name` (ingestor bookkeeping; the API ignores it) |
-| `max_reading_per_day` (view) | `station_id`, `reading_date`, `max_reading`. **Not defined anywhere in the Java repo.** It lives only in the database. |
+| `max_reading_per_day` (view) | **Not present.** The Java daily readings endpoint expects `station_id`, `reading_date`, `max_reading`, but the view is defined nowhere in the Java repo and is not in the current database. |
 
-Confirm the real definitions with `pg_dump --schema-only` on the live database before feature 2.
+The dump taken on 2026-12-17 (PostgreSQL 18.6) is in `db/schema.sql`. It shows:
+
+- Every text column is nullable, and so are `station_reading.time_stamp`, `station_reading.station_id` and `station_reading.station_reading_type_id`. The numeric columns (`lat`, `lon`, the typical range, `station_reading`, `period`) and `station_reading_type.station_id` are `NOT NULL`.
+- `station_reading` has foreign keys to `station` and `station_reading_type`. `station_reading_type.station_id` has none.
+- Each table has its own sequence with increment 50, Hibernate's default.
 
 ---
 
@@ -65,9 +69,10 @@ The schema has no blocking problems, but these points shape the read queries:
 | No unique constraint on `station.station_reference` or `station_reading_type.measure` | Look up by reference defensively: take the lowest `id`, and log if there is more than one |
 | Missing values stored as sentinels: typical range `-1`, lat/lon `0.0` (all columns NOT NULL) | Map those sentinels to `None` in the read model. The domain uses `TypicalRange | None` and `Location | None` |
 | `station_reading` holds `station_id` and the reading type, and they could disagree | Join through the reading type, not through `station_reading.station_id` |
-| `max_reading_per_day` takes the maximum across every measure at a station, mixing level, flow and different datums | Don't use the view. Compute the daily maximum **per measure** in the query |
+| The `max_reading_per_day` view the Java API uses doesn't exist in the current database, and as designed it took the maximum across every measure at a station, mixing level, flow and different datums | Don't use or recreate the view. Compute the daily maximum **per measure** in the query |
 | Only index is on `station_reading.station_id` | Accept it for now. Note the missing `(station_reading_type_id, time_stamp)` index for the Alembic work |
 | Duplicate readings are possible (no unique key on type plus timestamp) | The daily maximum is unaffected. Any raw readings endpoint must tolerate duplicates |
+| `station_reading.time_stamp` and both of its foreign keys are nullable | Skip readings with no timestamp or no reading type |
 
 ## 4. Moving to Alembic later
 
@@ -128,14 +133,14 @@ Features 1 and 2 can run in parallel. Features 4 and 5 can run in parallel once 
 - **Depends on:** project skeleton
 - **Layer:** `config.py`, infrastructure, CI
 - **Scope:**
-  - Database settings (`DATABASE_URL` as `SecretStr`) in `config.py`
-  - SQLAlchemy 2.0 engine and session factory (sync, psycopg 3)
-  - `docker-compose.yml` with PostgreSQL 16 for local runs
-  - `db/schema.sql`, taken from `pg_dump --schema-only` of the live Java database (ask Shane to run it), and `db/seed.sql` with a few stations, measures and readings, including awkward cases: no typical range, `0.0` lat/lon, and a duplicate reference
+  - Database settings (`RIVER_LEVELS_DATABASE_URL` as `SecretStr`) in `config.py`
+  - SQLAlchemy 2.0 engine and session factory (sync, psycopg 3), with read-only transactions for the API
+  - Local runs and tests use the PostgreSQL 18 server already running for the Java project; no Docker Compose
+  - `db/schema.sql`, taken from `pg_dump --schema-only` of the live Java database, and `db/seed.sql` with a few stations, measures and readings, covering each caveat in section 3
   - A pytest fixture that builds a clean database from those files
-  - A PostgreSQL service container in GitHub Actions, and an integration test job
+  - A PostgreSQL 18 service container in GitHub Actions, and an integration test job
   - `/health/ready` checking the database is reachable (optional, marked `*`)
-- **Not in scope:** Alembic (see section 4), Docker image for the app.
+- **Not in scope:** Alembic (see section 4), Docker Compose, Docker image for the app.
 - **Java sources:** schema only (section 2). Also `river-levels-ingestor/src/main/resources/application*.yml` for connection settings.
 - **Note:** the remote tools can't write `.github/workflows/`. Attach workflow changes for Shane to copy.
 
