@@ -63,6 +63,30 @@ The API starts even when the database is down. `GET /health` reports that the pr
 
 `db/schema.sql` is the ingestor's schema, dumped with `pg_dump --schema-only`. Don't edit it by hand: re-dump it with the command in its header when the Java entities change. `db/seed.sql` is small, hand-written test data; the comment at its top lists the awkward cases it covers.
 
+## Read model
+
+Reads go through `river_levels.views`, not through repositories or the domain `Station` entity. `StationReadModel` is the port with three queries: `list_stations()`, `get_station(reference)` and `daily_max_readings(reference, measure_id, start, end)`. They return immutable DTOs (`StationSummary`, `StationDetail`) built from the domain value objects, and domain `DailyReading`s. `SqlStationReadModel` runs them as plain SQL through the read-only session factory, and `tests.fakes.FakeStationReadModel` stands in for it in tests that don't need PostgreSQL. See [ADR 0003](docs/adr/0003-read-model-dtos.md).
+
+The queries work around the schema as it is: sentinels become `None`, a duplicated reference resolves to the station with the lowest `id`, the daily maximum is computed per measure on UTC days, and a reading counts only when its own `station_id` and its reading type's agree. Bad rows are logged as warnings on the `river_levels.views` logger and skipped, so one bad row never fails a query.
+
+### Performance
+
+The daily query narrows to one station's readings through the existing `station_reading_station_id_index`, so its cost grows with the station's whole history, not the range asked for. This index makes it depend on the range alone. It is not created by this project, which doesn't own the schema; run it by hand on the live database (it doesn't block the ingestor's inserts):
+
+```bash
+docker exec <container> psql -U postgres -d river_levels -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS station_reading_station_id_time_stamp_index ON public.station_reading (station_id, time_stamp) INCLUDE (station_reading_type_id, station_reading);"
+```
+
+If a concurrent build fails part way, it leaves an `INVALID` index behind, and `IF NOT EXISTS` would then skip it on a rerun. Check with `\d public.station_reading`, and if the index is marked `INVALID`, drop it with `DROP INDEX CONCURRENTLY` and run the command again.
+
+To see which plan PostgreSQL picks for a station, run the daily query as the read model does (replace both `1`s with the station's `id`, and the measure with one of its measure ids):
+
+```bash
+docker exec <container> psql -U postgres -d river_levels -c "EXPLAIN (ANALYZE, BUFFERS) SELECT (r.time_stamp AT TIME ZONE 'UTC')::date AS day, t.measure, max(r.station_reading) FROM public.station_reading r JOIN public.station_reading_type t ON t.id = r.station_reading_type_id WHERE r.station_id = 1 AND t.station_id = 1 AND t.measure IN ('<measure id>') AND r.time_stamp >= now() - interval '365 days' AND r.time_stamp < now() AND r.station_reading NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) GROUP BY (r.time_stamp AT TIME ZONE 'UTC')::date, t.measure ORDER BY day, t.measure COLLATE \"C\";"
+```
+
+Look for an index scan or bitmap index scan on `station_reading`, not a `Seq Scan`.
+
 ## Integration tests
 
 Integration tests live in `tests/integration/` and need a PostgreSQL server. Each run creates a database called `river_levels_test_<random>`, loads `db/schema.sql` and `db/seed.sql` into it, runs every test inside a transaction that is rolled back, and drops that database at the end. It never touches any other database, so it is safe to point at the server that holds your real data.
@@ -94,17 +118,18 @@ src/river_levels/
 ├── domain/          # entities, value objects and domain errors: no framework imports
 ├── service_layer/   # use cases, message bus, unit of work
 ├── adapters/        # database and Environment Agency API implementations
+├── views/           # read model: station queries returning DTOs (light CQRS)
 ├── entrypoints/api/ # FastAPI app, routes and response schemas
 └── config.py        # settings
 ```
 
-Dependencies point inward: `entrypoints` → `service_layer` / `adapters` → `domain`. import-linter enforces this in CI.
+Dependencies point inward: `entrypoints` → `service_layer` / `adapters` / `views` → `domain`. import-linter enforces this in CI. It also keeps the read model's DTOs, port and row mapping free of SQLAlchemy, FastAPI and Pydantic, and lets entrypoints reach the database only through `adapters` or `views`.
 
 ## Roadmap
 
 - [x] Phase 0: project skeleton, tooling and CI
 - [x] Phase 1a: domain model (decisions recorded in [docs/adr/](docs/adr/))
-- [ ] Phase 1b: persistence (database connection and test setup done; read queries next)
+- [ ] Phase 1b: persistence (database connection, test setup and the station read model done)
 - [ ] Phase 2: ingestion from the Environment Agency
 - [ ] Phase 3: read API for the frontend
 - [ ] Phase 4: events and alerts

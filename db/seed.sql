@@ -13,12 +13,14 @@
 --   Reading 1004         00:15 on 2 Dec, just after UTC midnight; belongs to 2 Dec
 --   Reading 1005         exact duplicate of 1004                          (duplicate readings)
 --   Reading 1006         flow on 1 Dec, larger than any level value       (daily max per measure)
---   Reading 1007         station_id says 2, but measure 101 is station 1's (join through the type)
+--   Reading 1007         station_id says 2, but measure 101 is station 1's; the ids disagree,
+--                        so it counts for neither station           (join through the type)
 --   Reading 1008         reading on the sentinel-range station 2
 --   Reading 1009         no timestamp, on measure 101                     (nullable columns)
 --   Reading 1010         no reading type, on station 1                    (nullable columns)
 --
--- Expected daily maxima for measure 101: 0.90 on 1 Dec, 0.40 on 2 Dec, 0.60 on 3 Dec.
+-- Expected daily maxima for measure 101: 0.90 on 1 Dec and 0.40 on 2 Dec, nothing on 3 Dec
+-- (reading 1007 is left out). Station 2 has only reading 1008's 1.10 on 1 Dec.
 -- Readings 1009 and 1010 are larger than any other level value, so a query that doesn't
 -- skip them gets the wrong answer.
 --
@@ -75,6 +77,7 @@ INSERT INTO public.station_reading (
     -- Daily max per measure: flow on the same day must not become the level maximum.
     (1006, 1, 102, '2026-12-01 12:00:00+00', 12.50),
     -- Join through the type: station_id says 2, but measure 101 belongs to station 1.
+    -- The two station ids disagree, so the reading counts for neither station.
     (1007, 2, 101, '2026-12-03 09:00:00+00', 0.60),
     (1008, 2, 201, '2026-12-01 12:00:00+00', 1.10),
     -- Nullable columns: a reading with no timestamp, and one with no reading type.

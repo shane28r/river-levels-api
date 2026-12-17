@@ -67,10 +67,10 @@ The schema has no blocking problems, but these points shape the read queries:
 | Caveat | Workaround in the API |
 |---|---|
 | No unique constraint on `station.station_reference` or `station_reading_type.measure` | Look up by reference defensively: take the lowest `id`, and log if there is more than one |
-| Missing values stored as sentinels: typical range `-1`, lat/lon `0.0` (all columns NOT NULL) | Map those sentinels to `None` in the read model. The domain uses `TypicalRange | None` and `Location | None` |
-| `station_reading` holds `station_id` and the reading type, and they could disagree | Join through the reading type, not through `station_reading.station_id` |
+| Missing values stored as sentinels: typical range `-1`, lat/lon `0.0` (all columns NOT NULL) | Map those sentinels to `None` in the read model: `-1` on either bound drops the whole typical range, and `0.0` on either coordinate drops the whole location. The domain uses `TypicalRange | None` and `Location | None` |
+| `station_reading` holds `station_id` and the reading type, and they could disagree | Count a reading only when `station_reading.station_id` and its reading type's `station_id` agree. Filtering on `station_reading.station_id` lets the query use the existing index; a reading whose ids disagree is left out |
 | The `max_reading_per_day` view the Java API uses doesn't exist in the current database, and as designed it took the maximum across every measure at a station, mixing level, flow and different datums | Don't use or recreate the view. Compute the daily maximum **per measure** in the query |
-| Only index is on `station_reading.station_id` | Accept it for now. Note the missing `(station_reading_type_id, time_stamp)` index for the Alembic work |
+| Only index is on `station_reading.station_id` | The daily query narrows to one station through it. The missing `(station_id, time_stamp)` index (see the README's Performance section) makes it fast for any range; add it by hand or in the Alembic work |
 | Duplicate readings are possible (no unique key on type plus timestamp) | The daily maximum is unaffected. Any raw readings endpoint must tolerate duplicates |
 | `station_reading.time_stamp` and both of its foreign keys are nullable | Skip readings with no timestamp or no reading type |
 
@@ -79,7 +79,7 @@ The schema has no blocking problems, but these points shape the read queries:
 1. Turn the `pg_dump --schema-only` output into a baseline migration.
 2. Run `alembic stamp head` on the live database, so the baseline is recorded without running.
 3. Set the Java ingestor's `spring.jpa.hibernate.ddl-auto` to `validate`, so only Alembic changes the schema.
-4. Then the first real migrations: unique constraints, the missing foreign key on `station_reading_type.station_id`, the `(type, timestamp)` index, and a per-measure daily view.
+4. Then the first real migrations: unique constraints, the missing foreign key on `station_reading_type.station_id`, the `station_reading (station_id, time_stamp)` index (unless it was already added by hand), and a per-measure daily view if the numbers call for one.
 
 Feature 2 keeps that dumped schema as a single SQL file, so this later move needs no rework.
 
@@ -148,7 +148,7 @@ Features 1 and 2 can run in parallel. Features 4 and 5 can run in parallel once 
 
 - **Size:** M
 - **Depends on:** 1, 2
-- **Layer:** `views.py` (read side), `adapters/`
+- **Layer:** `views/` (read side: DTOs, port, row mapping and the SQL implementation)
 - **Scope:** read-only queries returning DTOs or domain value objects:
   - `list_stations()`: every station with its measures' parameter and qualifier, in one query. **Left join**, so stations with no measures still appear.
   - `get_station(reference)`: full detail and measures, or raises `StationNotFoundError`
@@ -172,7 +172,8 @@ Features 1 and 2 can run in parallel. Features 4 and 5 can run in parallel once 
   - `ETag` and `Cache-Control` on the list, replacing Java's never-refreshed in-memory cache (optional, marked `*`)
 - **Not in scope:** filters, pagination, rivers. Those are later OVERVIEW work.
 - **Java sources:** `api/station/StationController.java`, `StationRecord.java`, `StationListRecord.java`, `StationReadingTypeRecord.java`, `StationReadingTypeShortRecord.java`. Tests: `StationControllerTest.java`, `StationListRecordTest.java`, `StationRecordTest.java`.
-- **Tests:** API tests with a fake view or read model (fast), and one end-to-end test against the seeded database.
+- **Tests:** API tests with `tests.fakes.FakeStationReadModel` (fast), and one end-to-end test against the seeded database.
+- **Wiring:** build `SqlStationReadModel` from the read-only session factory in the app lifespan, and give routes the `StationReadModel` port.
 
 ### Feature 5: `daily-readings-api`
 
@@ -187,7 +188,8 @@ Features 1 and 2 can run in parallel. Features 4 and 5 can run in parallel once 
   - 404 for an unknown station
   - The response groups values by measure, so level and flow never mix
 - **Java sources:** `api/station_reading/StationReadingController.java`, `StationReadingService.java`, `StationDailyReading.java`, `StationDailyReadingRecord.java`, `StationDailyReadingCompositeKey.java`. Tests: `StationReadingControllerTest.java`, `StationReadingServiceTest.java`, `StationDailyReadingRecordTest.java`, `StationReadingTestUtils.java`.
-- **Tests:** unit tests for the date defaulting and validation (a good fit for parametrised tests), and API and end-to-end tests as in feature 4.
+- **Tests:** unit tests for the date defaulting and validation (a good fit for parametrised tests), and API tests with `tests.fakes.FakeStationReadModel` and an end-to-end test as in feature 4.
+- **Wiring:** use the `SqlStationReadModel` that feature 4 builds in the app lifespan. Its `daily_max_readings` takes inclusive UTC dates and raises `ValueError` if `start` is after `end` or either is a `datetime`, so validate first.
 
 ---
 
