@@ -8,7 +8,7 @@
 
 This feature sets up the foundation of the river levels backend: a Python 3.12 package under `src/river_levels/`, managed with uv. It adds Ruff, mypy in strict mode, pytest and import-linter. It includes a minimal FastAPI app that serves a `/health` endpoint, and a GitHub Actions workflow that runs every check on each push and pull request.
 
-The goal is a repository that a reviewer can clone and get running with one or two commands. From the first commit, quality checks are automated, and the layer rules in the overview are enforced rather than just documented.
+The goal is a repository that anyone can clone and get running with one or two commands. From the first commit, quality checks are automated, and the layer rules in the overview are enforced rather than just documented.
 
 ### In scope
 
@@ -48,7 +48,7 @@ The goal is a repository that a reviewer can clone and get running with one or t
 
 ### Requirement 2: Package structure that reflects the architecture
 
-**User story:** As a reviewer reading the code, I want the folder structure to match the layers described in the overview, so that I can see the intended architecture before any business logic exists.
+**User story:** As a developer new to the codebase, I want the folder structure to match the layers described in the overview, so that I can see the intended architecture before any business logic exists.
 
 **Acceptance criteria**
 
@@ -85,7 +85,7 @@ The goal is a repository that a reviewer can clone and get running with one or t
 
 ### Requirement 5: Automated quality checks
 
-**User story:** As the project owner, I want linting, formatting, type checking and tests to run with single commands, so that quality stays consistent and a reviewer can verify it quickly.
+**User story:** As the project owner, I want linting, formatting, type checking and tests to run with single commands, so that quality stays consistent and anyone can verify it quickly.
 
 **Acceptance criteria**
 
@@ -98,7 +98,7 @@ The goal is a repository that a reviewer can clone and get running with one or t
 
 ### Requirement 6: Enforced layer boundaries
 
-**User story:** As a reviewer, I want the dependency rule enforced by a tool, so that I can trust the architecture holds as the code grows.
+**User story:** As a contributor, I want the dependency rule enforced by a tool, so that I can trust the architecture holds as the code grows.
 
 **Acceptance criteria**
 
@@ -111,7 +111,7 @@ The goal is a repository that a reviewer can clone and get running with one or t
 
 ### Requirement 7: Continuous integration
 
-**User story:** As the project owner, I want every push and pull request checked automatically on GitHub, so that broken code is caught before it is merged and reviewers can see a green build.
+**User story:** As the project owner, I want every push and pull request checked automatically on GitHub, so that broken code is caught before it is merged and the build status is visible to everyone.
 
 **Acceptance criteria**
 
@@ -140,5 +140,5 @@ The goal is a repository that a reviewer can clone and get running with one or t
 ## Open questions
 
 1. **Branch protection:** should CI be a required check on `main`? This is set in the GitHub repository settings, not in code. I suggest turning it on once the first workflow run is green.
-2. **Makefile or a Python task runner:** a Makefile is the most familiar option for reviewers. `just` or `poe` are alternatives if you prefer them.
+2. **Makefile or a Python task runner:** a Makefile is the most familiar option for most Python developers. `just` or `poe` are alternatives if you prefer them.
 3. **Pre-commit hooks:** these are marked optional (Requirement 7.8). Do you want them in this feature?

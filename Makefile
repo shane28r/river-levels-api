@@ -1,4 +1,4 @@
-.PHONY: install hooks lint format typecheck arch test check run
+.PHONY: install hooks lint format typecheck arch test cov-domain check run
 
 install:
 	uv sync
@@ -23,7 +23,11 @@ arch:
 test:
 	uv run pytest --cov --cov-report=term-missing
 
-check: lint typecheck arch test
+# The domain is pure logic, so it must be fully covered. Reads the data that `test` wrote.
+cov-domain:
+	uv run coverage report --include="src/river_levels/domain/*" --fail-under=100
+
+check: lint typecheck arch test cov-domain
 
 run:
 	uv run uvicorn river_levels.entrypoints.api.app:create_app --factory --reload

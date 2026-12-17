@@ -17,7 +17,7 @@ The requirements were approved without answers to the three open questions, so t
 | Question | Assumed answer |
 |---|---|
 | Branch protection on `main` | Not in code. Recommend turning it on in GitHub settings once the first run is green. |
-| Makefile or task runner | **Makefile.** Most reviewers already know it, and it needs no extra install. |
+| Makefile or task runner | **Makefile.** Most developers already know it, and it needs no extra install. |
 | Pre-commit hooks | Included as an **optional task** in `tasks.md`, so you can choose at planning time. |
 
 ---
@@ -445,7 +445,7 @@ def client(settings: Settings) -> Iterator[TestClient]:
 
 | Item | Trade-off |
 |---|---|
-| Strict Ruff, mypy and warnings-as-errors | Makes dependency upgrades a little more work, but it is the quality bar a reviewer will look for. |
+| Strict Ruff, mypy and warnings-as-errors | Makes dependency upgrades a little more work, but it keeps the quality bar high from the first commit. |
 | A `forbidden` contract naming packages that aren't installed yet | May not be supported. The fallback is in §3.2. |
 | One CI job | Simple and fast now. Split it if test time grows. |
 | Settings read a local `.env` file for convenience | A `.env` with real secrets must never be committed. `.gitignore` covers it, and `.env.example` holds placeholders only. |

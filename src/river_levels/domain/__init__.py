@@ -1,1 +1,1 @@
-"""Domain model: entities, value objects, commands and events. Depends on nothing else."""
+"""Domain model: read-side entities, value objects and their exceptions. Depends on nothing else."""

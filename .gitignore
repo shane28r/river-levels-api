@@ -17,6 +17,7 @@ build/
 .coverage.*
 coverage.xml
 htmlcov/
+.hypothesis/
 
 # Local configuration and secrets (.env.example stays tracked)
 .env
