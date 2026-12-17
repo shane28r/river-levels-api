@@ -3,9 +3,16 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from river_levels.config import Settings, get_settings
+from river_levels.config import DEFAULT_DATABASE_URL, Settings, get_settings
+from tests.helpers import SENSITIVE
 
-ENV_VARS = ("RIVER_LEVELS_ENVIRONMENT", "RIVER_LEVELS_LOG_LEVEL", "RIVER_LEVELS_CORS_ORIGINS")
+ENV_VARS = (
+    "RIVER_LEVELS_ENVIRONMENT",
+    "RIVER_LEVELS_LOG_LEVEL",
+    "RIVER_LEVELS_CORS_ORIGINS",
+    "RIVER_LEVELS_DATABASE_URL",
+    "RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +30,8 @@ def test_defaults_apply_when_no_environment_is_set() -> None:
     assert settings.environment == "local"
     assert settings.log_level == "INFO"
     assert settings.cors_origins == ["http://localhost:5173"]
+    assert settings.database_url.get_secret_value() == DEFAULT_DATABASE_URL
+    assert settings.database_connect_timeout_seconds == 5
 
 
 def test_environment_variables_override_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -44,3 +53,68 @@ def test_invalid_value_fails_naming_the_setting(monkeypatch: pytest.MonkeyPatch)
 
 def test_get_settings_is_cached() -> None:
     assert get_settings() is get_settings()
+
+
+def test_default_database_url_has_no_credentials() -> None:
+    assert "@" not in DEFAULT_DATABASE_URL
+    assert DEFAULT_DATABASE_URL == "postgresql+psycopg://localhost:5432/river_levels"
+
+
+def test_psycopg_database_url_is_kept_as_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = f"postgresql+psycopg://app:{SENSITIVE}@db.example:5433/river_levels"
+    monkeypatch.setenv("RIVER_LEVELS_DATABASE_URL", url)
+
+    assert Settings().database_url.get_secret_value() == url
+
+
+@pytest.mark.parametrize("scheme", ["postgresql", "postgres"])
+def test_plain_postgres_url_is_switched_to_psycopg(
+    monkeypatch: pytest.MonkeyPatch, scheme: str
+) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_DATABASE_URL", f"{scheme}://app:{SENSITIVE}@db.example/rl")
+
+    url = Settings().database_url.get_secret_value()
+
+    assert url == f"postgresql+psycopg://app:{SENSITIVE}@db.example/rl"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"mysql://app:{SENSITIVE}@db.example/rl",
+        f"postgresql+asyncpg://app:{SENSITIVE}@db.example/rl",
+        f"sqlite:///{SENSITIVE}.db",
+        f"not a url {SENSITIVE}",
+        f"postgresql://app:{SENSITIVE}@db.example:notaport/rl",
+    ],
+)
+def test_non_postgres_database_url_fails_without_showing_the_value(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_DATABASE_URL", url)
+
+    with pytest.raises(ValidationError, match="database_url") as excinfo:
+        Settings()
+
+    assert "postgresql+psycopg://" in str(excinfo.value)
+    assert SENSITIVE not in str(excinfo.value)
+
+
+def test_database_password_is_hidden_when_settings_are_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_DATABASE_URL", f"postgresql://app:{SENSITIVE}@db.example/rl")
+
+    settings = Settings()
+
+    assert SENSITIVE not in repr(settings)
+    assert SENSITIVE not in str(settings)
+    assert SENSITIVE not in settings.model_dump_json()
+
+
+@pytest.mark.parametrize("timeout", ["0", "-1"])
+def test_connect_timeout_must_be_positive(monkeypatch: pytest.MonkeyPatch, timeout: str) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS", timeout)
+
+    with pytest.raises(ValidationError, match="database_connect_timeout_seconds"):
+        Settings()
