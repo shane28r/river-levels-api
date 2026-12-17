@@ -124,3 +124,8 @@ def test_builds_exactly_when_low_is_below_high(low: float, high: float) -> None:
     else:
         with pytest.raises(InvalidDomainValueError):
             TypicalRange(low=low, high=high)
+
+
+def test_fields_are_keyword_only() -> None:
+    with pytest.raises(TypeError):
+        TypicalRange(2.0, 4.0)  # type: ignore[call-arg]

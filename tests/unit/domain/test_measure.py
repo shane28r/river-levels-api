@@ -11,7 +11,7 @@ MakeMeasure = Callable[..., Measure]
 def test_holds_all_fields(make_measure: MakeMeasure) -> None:
     measure = make_measure()
 
-    assert measure.id == "E13880-level-stage-i-15_min-mAOD"
+    assert measure.id == "E24805-level-stage-i-15_min-mAOD"
     assert measure.parameter == "level"
     assert measure.qualifier == "Stage"
     assert measure.datum_type == "http://environment.data.gov.uk/flood-monitoring/def/core/datumAOD"
@@ -60,3 +60,17 @@ def test_measures_with_the_same_fields_are_equal(make_measure: MakeMeasure) -> N
 def test_fields_are_keyword_only() -> None:
     with pytest.raises(TypeError):
         Measure("E1-level", "level")  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("field_name", ["qualifier", "datum_type", "unit", "value_type"])
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_rejects_blank_optional_text(
+    make_measure: MakeMeasure, field_name: str, blank: str
+) -> None:
+    with pytest.raises(InvalidDomainValueError, match=rf"Measure\.{field_name} must not be blank"):
+        make_measure(**{field_name: blank})
+
+
+def test_rejects_a_boolean_period(make_measure: MakeMeasure) -> None:
+    with pytest.raises(InvalidDomainValueError, match="period_seconds must be a positive integer"):
+        make_measure(period_seconds=True)

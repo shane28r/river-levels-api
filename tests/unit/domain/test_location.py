@@ -78,3 +78,8 @@ def test_any_latitude_outside_the_bounds_raises(latitude: float, longitude: floa
 def test_any_longitude_outside_the_bounds_raises(latitude: float, longitude: float) -> None:
     with pytest.raises(InvalidDomainValueError):
         Location(latitude=latitude, longitude=longitude)
+
+
+def test_fields_are_keyword_only() -> None:
+    with pytest.raises(TypeError):
+        Location(52.1, -0.06)  # type: ignore[call-arg]

@@ -20,6 +20,10 @@ class StationNotFoundError(DomainError):
         self.reference = reference
         super().__init__(f"No station with reference {reference!r}")
 
+    def __reduce__(self) -> tuple[type["StationNotFoundError"], tuple[str]]:
+        # Rebuild from the reference, not the message, so the error survives pickling.
+        return (type(self), (self.reference,))
+
 
 class MeasureNotFoundError(DomainError):
     """A station has no measure with the given id."""
@@ -28,3 +32,7 @@ class MeasureNotFoundError(DomainError):
         self.station_reference = station_reference
         self.measure_id = measure_id
         super().__init__(f"Station {station_reference!r} has no measure {measure_id!r}")
+
+    def __reduce__(self) -> tuple[type["MeasureNotFoundError"], tuple[str, str]]:
+        # Rebuild from the identifiers, not the message, so the error survives pickling.
+        return (type(self), (self.station_reference, self.measure_id))

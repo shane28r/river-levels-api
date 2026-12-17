@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 from river_levels.domain.exceptions import InvalidDomainValueError
 from river_levels.domain.model import DailyReading
 
-LEVEL_ID = "E13880-level-stage-i-15_min-mAOD"
+LEVEL_ID = "E24805-level-stage-i-15_min-mAOD"
 
 
 def test_holds_day_measure_and_maximum() -> None:

@@ -5,7 +5,7 @@ Missing data is `None`, never a sentinel such as `-1` or `0.0`.
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
 
@@ -18,6 +18,12 @@ def _require_text(field_name: str, value: str) -> None:
         raise InvalidDomainValueError(f"{field_name} must not be blank: got {value!r}")
 
 
+def _require_optional_text(field_name: str, value: str | None) -> None:
+    """Allow `None` for missing, but reject a blank string used as a stand-in for it."""
+    if value is not None:
+        _require_text(field_name, value)
+
+
 def _require_finite(field_name: str, value: float) -> None:
     """Reject NaN, +inf and -inf."""
     if not math.isfinite(value):
@@ -27,7 +33,10 @@ def _require_finite(field_name: str, value: float) -> None:
 class LevelStatus(StrEnum):
     """Where a value sits against a station's typical range.
 
-    Deliberately unordered: `UNKNOWN` has no place on the low to high scale.
+    Deliberately unordered: `UNKNOWN` has no place on the low to high scale. A plain
+    `StrEnum` would compare its values as strings (so `HIGH < LOW`), so the ordering
+    operators are switched off and comparing two statuses raises `TypeError`.
+    Equality with the string values still works, for serialisation.
     """
 
     LOW = "low"
@@ -35,8 +44,20 @@ class LevelStatus(StrEnum):
     HIGH = "high"
     UNKNOWN = "unknown"
 
+    def __lt__(self, other: object) -> bool:
+        return NotImplemented
 
-@dataclass(frozen=True, slots=True)
+    def __le__(self, other: object) -> bool:
+        return NotImplemented
+
+    def __gt__(self, other: object) -> bool:
+        return NotImplemented
+
+    def __ge__(self, other: object) -> bool:
+        return NotImplemented
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class TypicalRange:
     """The band a station's level normally sits in. Both bounds are inclusive."""
 
@@ -62,9 +83,12 @@ class TypicalRange:
         return LevelStatus.NORMAL
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Location:
-    """A point in WGS84 degrees. The bounds are inclusive."""
+    """A point in WGS84 degrees. The bounds are inclusive.
+
+    Keyword-only, because a swapped latitude and longitude are often both in range.
+    """
 
     latitude: float
     longitude: float
@@ -100,7 +124,14 @@ class Measure:
     def __post_init__(self) -> None:
         _require_text("Measure.id", self.id)
         _require_text("Measure.parameter", self.parameter)
-        if self.period_seconds is not None and self.period_seconds <= 0:
+        _require_optional_text("Measure.qualifier", self.qualifier)
+        _require_optional_text("Measure.datum_type", self.datum_type)
+        _require_optional_text("Measure.unit", self.unit)
+        _require_optional_text("Measure.value_type", self.value_type)
+        # bool is a subclass of int, so True would otherwise pass as a one-second period.
+        if self.period_seconds is not None and (
+            isinstance(self.period_seconds, bool) or self.period_seconds <= 0
+        ):
             raise InvalidDomainValueError(
                 f"Measure.period_seconds must be a positive integer: got {self.period_seconds!r}"
             )
@@ -119,20 +150,24 @@ class Station:
     location: Location | None = None
     typical_range: TypicalRange | None = None
     measures: tuple[Measure, ...] = ()
-    _measures_by_id: dict[str, Measure] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         _require_text("Station.reference", self.reference)
         _require_text("Station.label", self.label)
-        measures_by_id: dict[str, Measure] = {}
+        _require_optional_text("Station.town", self.town)
+        _require_optional_text("Station.river_name", self.river_name)
+        _require_optional_text("Station.ea_area", self.ea_area)
+        _require_optional_text("Station.ea_region", self.ea_region)
+        # Copy into a tuple, so a list passed by the caller can't be changed afterwards.
+        # object.__setattr__ is the standard way to set a field on a frozen dataclass.
+        object.__setattr__(self, "measures", tuple(self.measures))
+        seen: set[str] = set()
         for measure in self.measures:
-            if measure.id in measures_by_id:
+            if measure.id in seen:
                 raise InvalidDomainValueError(
                     f"Station {self.reference!r} has more than one measure with id {measure.id!r}"
                 )
-            measures_by_id[measure.id] = measure
-        # The standard way to set a derived field on a frozen dataclass.
-        object.__setattr__(self, "_measures_by_id", measures_by_id)
+            seen.add(measure.id)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Station):
@@ -143,11 +178,15 @@ class Station:
         return hash(self.reference)
 
     def measure(self, measure_id: str) -> Measure:
-        """Return the station's measure with this id, or raise `MeasureNotFoundError`."""
-        try:
-            return self._measures_by_id[measure_id]
-        except KeyError:
-            raise MeasureNotFoundError(self.reference, measure_id) from None
+        """Return the station's measure with this id, or raise `MeasureNotFoundError`.
+
+        A linear scan: a station has a handful of measures, and keeping no index means
+        the entity holds only its own fields.
+        """
+        for measure in self.measures:
+            if measure.id == measure_id:
+                return measure
+        raise MeasureNotFoundError(self.reference, measure_id)
 
     def level_status(self, value: float | None) -> LevelStatus:
         """Classify a value against the typical range, or UNKNOWN if either is missing."""

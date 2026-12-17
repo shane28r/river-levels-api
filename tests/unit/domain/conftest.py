@@ -1,6 +1,7 @@
 """Factories for domain tests.
 
 Defaults follow the Bourn Brook station (E24805) used by the Java model's TestDataBuilder.
+The default measure id follows the EA notation for that station.
 Tests override only the fields they care about.
 """
 
@@ -11,7 +12,7 @@ import pytest
 
 from river_levels.domain.model import Location, Measure, Station, TypicalRange
 
-DEFAULT_MEASURE_ID = "E13880-level-stage-i-15_min-mAOD"
+DEFAULT_MEASURE_ID = "E24805-level-stage-i-15_min-mAOD"
 
 
 def build_measure(**overrides: Any) -> Measure:

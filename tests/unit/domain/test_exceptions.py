@@ -1,3 +1,4 @@
+import pickle
 import re
 
 import pytest
@@ -50,3 +51,14 @@ def test_messages_contain_no_http_or_framework_terms(error: DomainError) -> None
     assert not re.search(r"\b[1-5]\d\d\b", message)
     for term in ("http", "status", "fastapi", "pydantic", "sqlalchemy", "request", "response"):
         assert term not in message
+
+
+@pytest.mark.parametrize(
+    "error", [StationNotFoundError("E24805"), MeasureNotFoundError("E24805", "m1")]
+)
+def test_not_found_errors_survive_pickling(error: DomainError) -> None:
+    restored = pickle.loads(pickle.dumps(error))  # noqa: S301 - round-trips our own object
+
+    assert type(restored) is type(error)
+    assert str(restored) == str(error)
+    assert vars(restored) == vars(error)

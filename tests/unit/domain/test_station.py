@@ -77,7 +77,7 @@ def test_rejects_duplicate_measure_ids_naming_station_and_measure(
         make_station(measures=(make_measure(), duplicate))
 
     assert "'E24805'" in str(excinfo.value)
-    assert "'E13880-level-stage-i-15_min-mAOD'" in str(excinfo.value)
+    assert "'E24805-level-stage-i-15_min-mAOD'" in str(excinfo.value)
 
 
 def test_measure_returns_the_matching_measure(
@@ -155,3 +155,34 @@ def test_measure_returns_every_measure_the_station_was_built_with(ids: list[str]
 
     for measure in measures:
         assert station.measure(measure.id) is measure
+
+
+@pytest.mark.parametrize("field_name", ["town", "river_name", "ea_area", "ea_region"])
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_rejects_blank_optional_text(
+    make_station: MakeStation, field_name: str, blank: str
+) -> None:
+    with pytest.raises(InvalidDomainValueError, match=rf"Station\.{field_name} must not be blank"):
+        make_station(**{field_name: blank})
+
+
+def test_measures_given_as_a_list_are_stored_as_a_tuple(make_measure: MakeMeasure) -> None:
+    given_measures = [make_measure()]
+    station = Station(reference="E24805", label="Bourn Brook", measures=given_measures)  # type: ignore[arg-type]
+    given_measures.append(make_measure(id=FLOW_ID, parameter="flow"))
+
+    assert station.measures == (make_measure(),)
+
+
+def test_converts_to_a_dict_with_only_its_own_fields(make_station: MakeStation) -> None:
+    assert set(dataclasses.asdict(make_station())) == {
+        "reference",
+        "label",
+        "town",
+        "river_name",
+        "ea_area",
+        "ea_region",
+        "location",
+        "typical_range",
+        "measures",
+    }

@@ -1,7 +1,7 @@
 # Design: Domain Model
 
 **Feature:** `domain-model`
-**Stage:** 2 of 3 (Design). Awaiting approval.
+**Stage:** 2 of 3 (Design). Approved 2026-12-17; updated after the code review.
 **Requirements:** [`requirements.md`](requirements.md), approved 2026-12-17
 
 ## 1. Overview
@@ -142,12 +142,12 @@ class LevelStatus(StrEnum):
 
 `StrEnum` (Python 3.11+) gives the lowercase string values that Requirement 2.8 asks for. `str(LevelStatus.HIGH) == "high"`, and Pydantic will serialise it as `"high"` in feature 4 without a custom encoder.
 
-The enum is not given an ordering. `UNKNOWN` has no place on the low to high scale, so `LOW < HIGH` would be a misleading operator. The monotonicity property test uses its own rank mapping instead.
+The enum is not given an ordering. `UNKNOWN` has no place on the low to high scale, so `LOW < HIGH` would be a misleading operator. A plain `StrEnum` would still compare its values as strings (`HIGH < LOW`, because `"high" < "low"`), so `LevelStatus` overrides `<`, `<=`, `>` and `>=` to return `NotImplemented`, and comparing two statuses raises `TypeError`. Equality with the string values is unchanged. The monotonicity property test uses its own rank mapping instead.
 
 ### 4.3 `TypicalRange`
 
 ```python
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class TypicalRange:
     low: float
     high: float
@@ -165,7 +165,7 @@ class TypicalRange:
 ### 4.4 `Location`
 
 ```python
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Location:
     latitude: float     # -90..90 inclusive
     longitude: float    # -180..180 inclusive
@@ -187,7 +187,7 @@ class Measure:
     value_type: str | None = None    # "instantaneous", ...
 ```
 
-- `kw_only=True` because seven fields, five of them optional strings, are easy to pass in the wrong order.
+- `kw_only=True` here, and on `TypicalRange` and `Location`, because a swapped pair of positional floats can still be valid (a latitude and longitude are often both in range). For `Measure`, seven fields, five of them optional strings, are easy to pass in the wrong order.
 - `id` is the EA notation (the last path segment of the measure URI). The Java table keeps the full URI in `station_reading_type.measure`. Feature 3 strips the prefix. The notation is stable, readable in URLs and unique across the EA network, while the surrogate `id` column is internal to the Java database.
 - `datum_type` is kept as the string the source gives. Shortening the EA URI to `"datumAOD"` is a presentation choice for feature 4.
 - `id` is a field name that shadows the built-in only inside the class body, where it is harmless. Ruff's `A` rules are not enabled, so this needs no ignore.
@@ -206,7 +206,6 @@ class Station:
     location: Location | None = None
     typical_range: TypicalRange | None = None
     measures: tuple[Measure, ...] = ()
-    _measures_by_id: dict[str, Measure] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:   # text checks, duplicate measure ids, build index
     def __eq__(self, other: object) -> bool:   # same type and same reference
@@ -217,7 +216,8 @@ class Station:
 
 - **Entity identity.** `eq=False` turns off the generated field-by-field `__eq__`, and the hand-written `__eq__` and `__hash__` use `reference` only. Two loads of the same station with different labels are still the same station. `__eq__` returns `NotImplemented` for non-`Station` objects.
 - **Frozen even though it is an entity.** This API only reads stations, and ingestion stays in Java. If a write side is added later, `Station` can drop `frozen` then, with an ADR. Until then immutability is the simpler, safer choice.
-- **Measures as a tuple.** The type is `tuple[Measure, ...]`, so it can't be changed after creation and keeps the order the caller gave (feature 3 will order by id). A private `dict` index is built once in `__post_init__` with `object.__setattr__` (the standard way to set a derived field on a frozen dataclass), so `measure(id)` is O(1).
+- **Measures as a tuple.** The type is `tuple[Measure, ...]`, so it can't be changed after creation and keeps the order the caller gave (feature 3 will order by id). `__post_init__` copies `measures` into a tuple with `object.__setattr__` (the standard way to set a field on a frozen dataclass), so a list passed at runtime can't be changed afterwards. `measure(id)` is a linear scan: a station has a handful of measures, and keeping no private index means the entity holds only its own fields (`dataclasses.asdict` shows nothing extra).
+- **Optional text.** `town`, `river_name`, `ea_area` and `ea_region` (and the optional strings on `Measure`) may be `None` but not blank, so an empty string can't stand in for missing.
 - **Duplicates.** If two measures share an id, `__post_init__` raises `InvalidDomainValueError` naming the station and the id. The Java schema has no unique constraint, so feature 3 must de-duplicate before building a `Station`.
 - **`level_status`** returns `UNKNOWN` when `typical_range` is `None` or `value` is `None`. Otherwise it delegates to `typical_range.classify(value)`.
 
@@ -254,7 +254,7 @@ class MeasureNotFoundError(DomainError):
 ```
 
 - `InvalidDomainValueError` also subclasses `ValueError`, so code that already catches `ValueError` still works, and it reads naturally to any Python developer.
-- The not-found errors carry their identifiers as attributes, so the API's exception handler (feature 4) can build a Problem Details body without parsing the message.
+- The not-found errors carry their identifiers as attributes, so the API's exception handler (feature 4) can build a Problem Details body without parsing the message. Both define `__reduce__`, so they rebuild from those identifiers and survive pickling (worker processes, some log handlers).
 - `StationNotFoundError` is defined here but only raised from feature 3 onwards.
 
 ---
@@ -263,11 +263,11 @@ class MeasureNotFoundError(DomainError):
 
 | Situation | Raised | Where |
 |---|---|---|
-| Empty or whitespace `reference`, `label`, `Measure.id`, `parameter`, `DailyReading.measure_id` | `InvalidDomainValueError` | `__post_init__` |
+| Empty or whitespace `reference`, `label`, `Measure.id`, `parameter`, `DailyReading.measure_id`, or a blank optional string | `InvalidDomainValueError` | `__post_init__` |
 | NaN or infinity in any float field, or passed to `classify` | `InvalidDomainValueError` | `__post_init__`, `classify` |
 | `TypicalRange.low >= high` | `InvalidDomainValueError`, message shows both values | `TypicalRange.__post_init__` |
 | Latitude or longitude out of range | `InvalidDomainValueError` | `Location.__post_init__` |
-| `period_seconds` given and `<= 0` | `InvalidDomainValueError` | `Measure.__post_init__` |
+| `period_seconds` given and `<= 0`, or a `bool` | `InvalidDomainValueError` | `Measure.__post_init__` |
 | Duplicate measure id on one station | `InvalidDomainValueError`, names station and id | `Station.__post_init__` |
 | `DailyReading.day` is a `datetime` | `InvalidDomainValueError` | `DailyReading.__post_init__` |
 | Unknown measure id on a station | `MeasureNotFoundError` | `Station.measure` |

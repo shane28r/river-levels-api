@@ -70,4 +70,4 @@ Dependencies point inward: `entrypoints` → `service_layer` / `adapters` → `d
 
 ## How this project is built
 
-This project is developed with AI assistance (Claude).[docs/](docs/).
+This project is developed with AI assistance (Claude). The plan, feature specs and design decisions are in [docs/](docs/).
