@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     database_connect_timeout_seconds: int = Field(default=5, gt=0)
     # How long clients may reuse a read response before asking again (with its ETag).
     cache_max_age_seconds: int = Field(default=300, ge=0)
+    # The longest range, in days counting both ends, one daily readings request may ask for.
+    # At least 365, so the default range (the last 365 days) always fits.
+    daily_readings_max_days: int = Field(default=1827, ge=365)
 
     @field_validator("database_url", mode="after")
     @classmethod

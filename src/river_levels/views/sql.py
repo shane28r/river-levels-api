@@ -165,6 +165,10 @@ def _summary(error: SQLAlchemyError) -> str:
 
 
 def _station(session: Session, reference: str) -> MappedStation:
+    if "\x00" in reference:
+        # PostgreSQL text can't hold NUL, so no station has this reference, and psycopg would
+        # refuse to send it (DataError). Not found, without a query.
+        raise StationNotFoundError(reference)
     mapped = _stations(session, reference)
     if not mapped:
         raise StationNotFoundError(reference)

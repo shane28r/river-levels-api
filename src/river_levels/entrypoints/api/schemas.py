@@ -6,13 +6,14 @@ Every field is required, nullable ones included, so every field is always sent, 
 when the value is missing.
 """
 
+import datetime
 from collections.abc import Sequence
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 from pydantic.config import JsonDict
 
-from river_levels.domain.model import Location, Measure, TypicalRange
+from river_levels.domain.model import DailyReading, Location, Measure, TypicalRange
 from river_levels.views import MeasureSummary, StationDetail, StationSummary
 
 
@@ -39,6 +40,7 @@ class ApiSchema(BaseModel):
 
 # Example values, from seed station T1001, shown in the OpenAPI document.
 _LEVEL_MEASURE_ID = "T1001-level-stage-i-15_min-mASD"
+_FLOW_MEASURE_ID = "T1001-flow--i-15_min-m3_s"
 _LOCATION_EXAMPLE: JsonDict = {"latitude": 51.5, "longitude": -0.12}
 _MEASURE_SUMMARY_EXAMPLE: JsonDict = {
     "id": _LEVEL_MEASURE_ID,
@@ -203,6 +205,112 @@ class StationResponse(ApiSchema):
                 TypicalRangeSchema.from_domain(typical_range) if typical_range is not None else None
             ),
             measures=[MeasureSchema.from_domain(measure) for measure in station.measures],
+        )
+
+
+_LEVEL_DAILY_EXAMPLE: JsonDict = {
+    "id": _LEVEL_MEASURE_ID,
+    "parameter": "level",
+    "qualifier": "Stage",
+    "unit": "mASD",
+    "readings": [
+        {"date": "2026-12-01", "max_value": 0.9},
+        {"date": "2026-12-02", "max_value": 0.4},
+    ],
+}
+_DAILY_READINGS_EXAMPLE: JsonDict = {
+    "reference": "T1001",
+    "start": "2026-12-01",
+    "end": "2026-12-02",
+    "measures": [
+        {
+            "id": _FLOW_MEASURE_ID,
+            "parameter": "flow",
+            "qualifier": None,
+            "unit": "m3/s",
+            "readings": [{"date": "2026-12-01", "max_value": 12.5}],
+        },
+        _LEVEL_DAILY_EXAMPLE,
+    ],
+}
+
+
+class DailyMaxValue(ApiSchema):
+    """The highest value of one measure on one UTC day."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"date": "2026-12-01", "max_value": 0.9}]}
+    )
+
+    # The field is called date, so its type is written datetime.date to avoid the clash.
+    date: datetime.date
+    max_value: float
+
+
+class MeasureDailyReadings(ApiSchema):
+    """One measure of the station, with what its values mean and its daily maxima by date.
+
+    ``readings`` is empty when the measure has no readings in the range.
+    """
+
+    model_config = ConfigDict(json_schema_extra={"examples": [_LEVEL_DAILY_EXAMPLE]})
+
+    id: str
+    parameter: str
+    qualifier: str | None
+    unit: str | None
+    readings: tuple[DailyMaxValue, ...]
+
+
+class DailyReadingsResponse(ApiSchema):
+    """Daily maxima of a station's measures from ``start`` to ``end`` (UTC days, inclusive).
+
+    ``start`` and ``end`` are the dates used, so defaults are visible. Measures come in the
+    station's order; days with no readings are left out.
+    """
+
+    model_config = ConfigDict(json_schema_extra={"examples": [_DAILY_READINGS_EXAMPLE]})
+
+    reference: str
+    start: datetime.date
+    end: datetime.date
+    measures: tuple[MeasureDailyReadings, ...]
+
+    @classmethod
+    def from_results(
+        cls,
+        station: StationDetail,
+        readings: Sequence[DailyReading],
+        *,
+        start: datetime.date,
+        end: datetime.date,
+        measure_id: str | None,
+    ) -> "DailyReadingsResponse":
+        """Group ``readings`` under the station's measures, for the range ``start`` to ``end``.
+
+        The station's measures decide what is listed: with ``measure_id`` set, only that one.
+        A reading for a measure the station didn't list is left out.
+        """
+        by_measure: dict[str, list[DailyMaxValue]] = {}
+        for reading in readings:
+            by_measure.setdefault(reading.measure_id, []).append(
+                DailyMaxValue(date=reading.day, max_value=reading.max_value)
+            )
+        return cls(
+            reference=station.reference,
+            start=start,
+            end=end,
+            measures=tuple(
+                MeasureDailyReadings(
+                    id=measure.id,
+                    parameter=measure.parameter,
+                    qualifier=measure.qualifier,
+                    unit=measure.unit,
+                    readings=tuple(by_measure.get(measure.id, ())),
+                )
+                for measure in station.measures
+                if measure_id is None or measure.id == measure_id
+            ),
         )
 
 

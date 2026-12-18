@@ -156,7 +156,7 @@ def test_every_summary_matches_its_detail(read_model: SqlStationReadModel) -> No
         assert read_model.get_station(summary.reference).summary() == summary
 
 
-@pytest.mark.parametrize("reference", ["T9999", "t1001", "T1001 ", ""])
+@pytest.mark.parametrize("reference", ["T9999", "t1001", "T1001 ", "", "T1001\x00", "\x00"])
 def test_an_unknown_or_inexact_reference_is_not_found(
     read_model: SqlStationReadModel, reference: str
 ) -> None:
@@ -274,9 +274,12 @@ def test_another_stations_measure_is_not_found(read_model: SqlStationReadModel) 
     assert (caught.value.station_reference, caught.value.measure_id) == ("T1002", LEVEL_101)
 
 
-def test_an_unknown_reference_has_no_readings(read_model: SqlStationReadModel) -> None:
+@pytest.mark.parametrize("reference", ["T9999", "T1001\x00"])
+def test_an_unknown_reference_has_no_readings(
+    read_model: SqlStationReadModel, reference: str
+) -> None:
     with pytest.raises(StationNotFoundError):
-        read_model.daily_max_readings("T9999", None, DEC_1, DEC_3)
+        read_model.daily_max_readings(reference, None, DEC_1, DEC_3)
 
 
 def test_start_after_end_raises(read_model: SqlStationReadModel) -> None:

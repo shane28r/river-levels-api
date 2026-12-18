@@ -21,7 +21,11 @@ from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from river_levels.domain.exceptions import DomainError, StationNotFoundError
+from river_levels.domain.exceptions import (
+    DomainError,
+    MeasureNotFoundError,
+    StationNotFoundError,
+)
 from river_levels.views import ReadModelUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -72,6 +76,7 @@ class ProblemType:
 
 # Relative URIs: a client resolves them against the request URL. Stable once published.
 STATION_NOT_FOUND = ProblemType("/problems/station-not-found", "Station not found", 404)
+MEASURE_NOT_FOUND = ProblemType("/problems/measure-not-found", "Measure not found", 404)
 SERVICE_UNAVAILABLE = ProblemType("/problems/service-unavailable", "Service unavailable", 503)
 VALIDATION_ERROR = ProblemType("/problems/validation-error", "Request validation failed", 422)
 INTERNAL_ERROR = ProblemType("about:blank", HTTPStatus.INTERNAL_SERVER_ERROR.phrase, 500)
@@ -79,6 +84,7 @@ INTERNAL_ERROR = ProblemType("about:blank", HTTPStatus.INTERNAL_SERVER_ERROR.phr
 # Domain exceptions that are normal answers, not faults. Subclasses map like their parent.
 DOMAIN_PROBLEMS: dict[type[DomainError], ProblemType] = {
     StationNotFoundError: STATION_NOT_FOUND,
+    MeasureNotFoundError: MEASURE_NOT_FOUND,
 }
 
 

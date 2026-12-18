@@ -13,6 +13,7 @@ ENV_VARS = (
     "RIVER_LEVELS_DATABASE_URL",
     "RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS",
     "RIVER_LEVELS_CACHE_MAX_AGE_SECONDS",
+    "RIVER_LEVELS_DAILY_READINGS_MAX_DAYS",
 )
 
 
@@ -34,6 +35,7 @@ def test_defaults_apply_when_no_environment_is_set() -> None:
     assert settings.database_url.get_secret_value() == DEFAULT_DATABASE_URL
     assert settings.database_connect_timeout_seconds == 5
     assert settings.cache_max_age_seconds == 300
+    assert settings.daily_readings_max_days == 1827
 
 
 def test_environment_variables_override_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,4 +135,23 @@ def test_cache_max_age_must_not_be_negative(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("RIVER_LEVELS_CACHE_MAX_AGE_SECONDS", "-1")
 
     with pytest.raises(ValidationError, match="cache_max_age_seconds"):
+        Settings()
+
+
+@pytest.mark.parametrize("days", ["365", "3653"])
+def test_daily_readings_max_days_is_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, days: str
+) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_DAILY_READINGS_MAX_DAYS", days)
+
+    assert Settings().daily_readings_max_days == int(days)
+
+
+@pytest.mark.parametrize("days", ["364", "0", "-1"])
+def test_daily_readings_max_days_must_fit_the_default_range(
+    monkeypatch: pytest.MonkeyPatch, days: str
+) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_DAILY_READINGS_MAX_DAYS", days)
+
+    with pytest.raises(ValidationError, match="daily_readings_max_days"):
         Settings()

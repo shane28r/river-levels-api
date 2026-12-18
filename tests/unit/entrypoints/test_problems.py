@@ -7,9 +7,17 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from river_levels.config import Settings
-from river_levels.domain.exceptions import InvalidDomainValueError, StationNotFoundError
+from river_levels.domain.exceptions import (
+    InvalidDomainValueError,
+    MeasureNotFoundError,
+    StationNotFoundError,
+)
 from river_levels.entrypoints.api.app import create_app
-from river_levels.entrypoints.api.problems import DOMAIN_PROBLEMS, STATION_NOT_FOUND
+from river_levels.entrypoints.api.problems import (
+    DOMAIN_PROBLEMS,
+    MEASURE_NOT_FOUND,
+    STATION_NOT_FOUND,
+)
 from river_levels.views import ReadModelUnavailableError
 from tests.helpers import SENSITIVE
 from tests.unit.entrypoints.conftest import FailingReadModel, MakeClient
@@ -285,3 +293,28 @@ def test_an_error_after_the_response_started_is_reraised(settings: Settings) -> 
 
     with TestClient(app) as client, pytest.raises(RuntimeError, match="broke mid-stream"):
         client.get("/test-only/stream")
+
+
+def test_measure_not_found_is_a_404_problem_type() -> None:
+    assert DOMAIN_PROBLEMS[MeasureNotFoundError] is MEASURE_NOT_FOUND
+    assert MEASURE_NOT_FOUND.type == "/problems/measure-not-found"
+    assert MEASURE_NOT_FOUND.title == "Measure not found"
+    assert MEASURE_NOT_FOUND.status == 404
+
+
+def test_a_measure_not_found_error_is_a_404_problem(make_client: MakeClient) -> None:
+    client = make_client(FailingReadModel(MeasureNotFoundError("T1001", "NOPE")))
+
+    response = client.get("/api/v1/stations/T1001/readings/daily?measure=NOPE")
+
+    assert response.status_code == 404
+    assert response.headers["content-type"] == PROBLEM
+    assert response.headers["cache-control"] == "no-store"
+    _assert_problem(
+        response.json(),
+        type="/problems/measure-not-found",
+        title="Measure not found",
+        status=404,
+        detail="Station 'T1001' has no measure 'NOPE'",
+        instance="/api/v1/stations/T1001/readings/daily",
+    )
