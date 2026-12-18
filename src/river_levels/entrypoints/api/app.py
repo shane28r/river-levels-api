@@ -14,7 +14,11 @@ from river_levels.adapters.database import (
     make_session_factory,
 )
 from river_levels.config import Settings, get_settings
-from river_levels.entrypoints.api.routes import health
+from river_levels.entrypoints.api.problems import UnhandledErrorMiddleware, install_problem_handlers
+from river_levels.entrypoints.api.routes import health, stations
+from river_levels.views import SqlStationReadModel
+
+API_PREFIX = "/api/v1"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -30,22 +34,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # One engine per process. Creating it opens no connection, so the app starts
         # (and /health answers) even when the database is down. The engine itself stays
-        # here: routes only get the read-only session factory and the readiness check.
+        # here: routes only get the read-only session factory, the readiness check and the
+        # read model built on that factory.
         engine = create_engine_from_settings(settings)
         try:
-            app.state.session_factory = make_session_factory(engine)
+            session_factory = make_session_factory(engine)
+            app.state.session_factory = session_factory
             app.state.database_check = make_database_check(engine)
+            app.state.station_read_model = SqlStationReadModel(session_factory)
             yield
         finally:
             engine.dispose()
 
     app = FastAPI(title="River Levels API", version=__version__, lifespan=lifespan)
     app.state.settings = settings
+    install_problem_handlers(app)
+    # Middleware added later wraps middleware added earlier. CORS goes outside the 500
+    # middleware, so even a 500 carries the CORS headers the browser needs to read it.
+    app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_methods=["GET"],
         allow_headers=["*"],
+        expose_headers=["ETag"],
     )
     app.include_router(health.router)
+    app.include_router(stations.router, prefix=API_PREFIX)
     return app

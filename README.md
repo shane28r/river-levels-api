@@ -47,6 +47,7 @@ Settings are read from environment variables prefixed with `RIVER_LEVELS_`, or f
 | `RIVER_LEVELS_CORS_ORIGINS` | `["http://localhost:5173"]` | Origins allowed to call the API from a browser |
 | `RIVER_LEVELS_DATABASE_URL` | `postgresql+psycopg://localhost:5432/river_levels` | The PostgreSQL database to read. Kept secret in logs and reprs. A plain `postgresql://` URL works too |
 | `RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS` | `5` | How long a connection attempt waits before giving up |
+| `RIVER_LEVELS_CACHE_MAX_AGE_SECONDS` | `300` | `Cache-Control: max-age` on read endpoints; clients revalidate with the `ETag` after it |
 | `RIVER_LEVELS_TEST_DATABASE_URL` | none | Integration tests only: the server where they create their throwaway database |
 
 ## Database
@@ -86,6 +87,108 @@ docker exec <container> psql -U postgres -d river_levels -c "EXPLAIN (ANALYZE, B
 ```
 
 Look for an index scan or bitmap index scan on `station_reading`, not a `Seq Scan`.
+
+## API
+
+Endpoints live under `/api/v1`. The interactive docs at `/docs` show every schema, with examples. Responses use snake_case field names, and every field is always present, with `null` when the database has no value.
+
+| Method and path | Returns |
+|---|---|
+| `GET /api/v1/stations` | Every station, ordered by reference, with its location and a short list of its measures |
+| `GET /api/v1/stations/{reference}` | One station in full: details, typical range and every measure. The reference is matched exactly, including case |
+
+```bash
+curl -s http://localhost:8000/api/v1/stations
+```
+
+```json
+{
+  "stations": [
+    {
+      "reference": "T1001",
+      "label": "Millbrook Weir",
+      "location": {"latitude": 51.5, "longitude": -0.12},
+      "measures": [
+        {"id": "T1001-flow--i-15_min-m3_s", "parameter": "flow", "qualifier": null},
+        {"id": "T1001-level-stage-i-15_min-mASD", "parameter": "level", "qualifier": "Stage"}
+      ]
+    },
+    {
+      "reference": "T1003",
+      "label": "Hollow Lane",
+      "location": null,
+      "measures": [
+        {"id": "T1003-level-stage-i-15_min-mASD", "parameter": "level", "qualifier": "Stage"}
+      ]
+    }
+  ]
+}
+```
+
+```bash
+curl -s http://localhost:8000/api/v1/stations/T1001
+```
+
+```json
+{
+  "reference": "T1001",
+  "label": "Millbrook Weir",
+  "town": "Millbrook",
+  "river_name": "River Test",
+  "ea_area": "Thames",
+  "ea_region": "South East",
+  "location": {"latitude": 51.5, "longitude": -0.12},
+  "typical_range": {"low": 0.2, "high": 1.5},
+  "measures": [
+    {
+      "id": "T1001-level-stage-i-15_min-mASD",
+      "parameter": "level",
+      "qualifier": "Stage",
+      "datum_type": "mASD",
+      "period_seconds": 900,
+      "unit": "mASD",
+      "value_type": "instantaneous"
+    }
+  ]
+}
+```
+
+Both endpoints send a strong `ETag` and `Cache-Control: public, max-age=300`. Send the tag back in `If-None-Match` to get `304 Not Modified` with no body when nothing has changed. The data is read fresh on every request; nothing is cached in the process.
+
+### Errors
+
+Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details body, served as `application/problem+json` (see [ADR 0004](docs/adr/0004-problem-details.md)):
+
+```bash
+curl -s http://localhost:8000/api/v1/stations/NOPE
+```
+
+```json
+{
+  "type": "/problems/station-not-found",
+  "title": "Station not found",
+  "status": 404,
+  "detail": "No station with reference 'NOPE'",
+  "instance": "/api/v1/stations/NOPE"
+}
+```
+
+| Status | `type` | When |
+|---|---|---|
+| 404 | `/problems/station-not-found` | No station has the reference |
+| 404, 405 | `about:blank` | No such path, or a method other than `GET` |
+| 422 | `/problems/validation-error` | A parameter is invalid; the `errors` member lists each one |
+| 503 | `/problems/service-unavailable` | The database can't be reached; retry after the `Retry-After` seconds |
+| 500 | `about:blank` | Anything unexpected; the details are logged on the server, never sent |
+
+### From the Java API
+
+| Java | This API |
+|---|---|
+| `GET /station` | `GET /api/v1/stations` (wrapped in `{"stations": [...]}`; `location` is `null`, not `0.0`, when missing) |
+| `GET /station/{reference}` | `GET /api/v1/stations/{reference}` (`404` problem for an unknown station, not `500`; `typical_range` is `null`, not `-1`, when missing) |
+| `GET /station/{reference}/readingtypes` | Part of `GET /api/v1/stations/{reference}`, as `measures` |
+| `GET /station/{reference}/dailyreadings` | Not yet: the daily readings endpoint is the next feature |
 
 ## Integration tests
 
@@ -131,7 +234,7 @@ Dependencies point inward: `entrypoints` → `service_layer` / `adapters` / `vie
 - [x] Phase 1a: domain model (decisions recorded in [docs/adr/](docs/adr/))
 - [ ] Phase 1b: persistence (database connection, test setup and the station read model done)
 - [ ] Phase 2: ingestion from the Environment Agency
-- [ ] Phase 3: read API for the frontend
+- [ ] Phase 3: read API for the frontend (station endpoints done)
 - [ ] Phase 4: events and alerts
 - [ ] Phase 5: hardening
 

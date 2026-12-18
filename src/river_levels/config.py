@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173"]
     database_url: SecretStr = SecretStr(DEFAULT_DATABASE_URL)
     database_connect_timeout_seconds: int = Field(default=5, gt=0)
+    # How long clients may reuse a read response before asking again (with its ETag).
+    cache_max_age_seconds: int = Field(default=300, ge=0)
 
     @field_validator("database_url", mode="after")
     @classmethod
