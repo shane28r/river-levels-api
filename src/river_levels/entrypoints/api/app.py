@@ -46,7 +46,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    app = FastAPI(title="River Levels API", version=__version__, lifespan=lifespan)
+    # No trailing-slash redirects: FastAPI's 307 carries an absolute URL that can point at
+    # http:// behind a TLS-terminating proxy. "/api/v1/stations/" is a plain 404 problem instead.
+    app = FastAPI(
+        title="River Levels API", version=__version__, lifespan=lifespan, redirect_slashes=False
+    )
     app.state.settings = settings
     install_problem_handlers(app)
     # Middleware added later wraps middleware added earlier. CORS goes outside the 500
@@ -55,7 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET"],
+        allow_methods=["GET", "HEAD"],
         allow_headers=["*"],
         expose_headers=["ETag"],
     )

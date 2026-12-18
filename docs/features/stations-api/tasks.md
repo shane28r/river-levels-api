@@ -160,6 +160,14 @@ graph LR
   - _Requirements: R10.1, R10.2, R10.6_
   - _Depends on: 1 to 13, 18, 19 (and 14 to 17 if done)_
 
+- [x] **21. Apply the code review fixes** (2026-12-18, second commit)
+  - Translate the connection pool's `TimeoutError` to `ReadModelUnavailableError`; one warning per outage, info on recovery.
+  - Answer `HEAD` on both routes; `Allow: GET, HEAD`; `HEAD` in CORS; `HEAD` left out of OpenAPI.
+  - Percent-encode `instance` and logged paths; keep non-standard statuses; no trailing-slash redirect; document caching in OpenAPI; simplify `_document_problems`.
+  - README, design (§13), ADR 0004 and PORT_PLAN updated. Tests in `test_head.py`, `test_problems.py`, `test_openapi.py`, `test_cors.py`, `tests/unit/views/test_sql.py` and the integration read model tests.
+  - _Requirements: R4.1, R4.3, R4.5, R4.9, R7.3_
+  - _Depends on: 1 to 20_
+
 ---
 
 ## Requirement coverage

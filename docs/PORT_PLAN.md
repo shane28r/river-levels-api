@@ -179,7 +179,7 @@ Features 1 and 2 can run in parallel. Feature 5 builds on feature 4's shared HTT
 ### Feature 5: `daily-readings-api`
 
 - **Size:** S to M
-- **Depends on:** 3 and 4. Feature 4 built the shared pieces: the Problem Details handlers and table in `entrypoints/api/problems.py` (422 with an `errors` member already works for any validation error), `ReadModelUnavailableError` (503, raised by `daily_max_readings` too), the `/api/v1` prefix, the read model dependency, CORS and `cached_json_response` for `ETag`s. Add `MeasureNotFoundError` to `DOMAIN_PROBLEMS` with its own `type` (for example `/problems/measure-not-found`) and route a `ValueError` from bad dates to a 422 before calling the read model.
+- **Depends on:** 3 and 4. Feature 4 built the shared pieces: the Problem Details handlers and table in `entrypoints/api/problems.py` (422 with an `errors` member already works for any validation error), `ReadModelUnavailableError` (503, raised by `daily_max_readings` too), the `/api/v1` prefix, the read model dependency, CORS and `cached_json_response` for `ETag`s. Add `MeasureNotFoundError` to `DOMAIN_PROBLEMS` with its own `type` (for example `/problems/measure-not-found`) and route a `ValueError` from bad dates to a 422 before calling the read model. A 422's `errors` keep Pydantic's `msg`, which for a custom validator is `"Value error, <your message>"`, so validator messages must not include the rejected value, or the input is echoed back after all. Declare the route with `methods=["GET", "HEAD"]` and `responses=CACHED_RESPONSES` like the station routes.
 - **Layer:** `entrypoints/api/`
 - **Scope:**
   - `GET /api/v1/stations/{reference}/readings/daily?start&end&measure`

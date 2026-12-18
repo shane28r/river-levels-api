@@ -145,22 +145,28 @@ class ReadModelUnavailableError(Exception):
 
 It is not a `DomainError`: an unreachable database says nothing about stations. It lives in `port.py` because it is part of the port's contract, and the port's docstrings say which methods raise it (all three).
 
-`SqlStationReadModel` translates errors in one context manager used by all three methods:
+`SqlStationReadModel` translates errors in one context manager, on a small `_Availability` object it owns, used by all three methods:
 
 ```python
 # views/sql.py
-@contextmanager
-def _translate_unavailable() -> Iterator[None]:
-    try:
-        yield
-    except (OperationalError, InterfaceError) as error:
-        logger.warning("Station read model unavailable: %s: %s", type(error).__name__, _summary(error))
-        raise ReadModelUnavailableError from error
+class _Availability:
+    @contextmanager
+    def translate(self) -> Iterator[None]:
+        try:
+            yield
+        except (OperationalError, InterfaceError, PoolTimeoutError) as error:
+            level = logging.DEBUG if self._down else logging.WARNING
+            self._down = True
+            logger.log(level, "Station read model unavailable: %s: %s", type(error).__name__, _summary(error))
+            raise ReadModelUnavailableError from error
+        if self._down:
+            self._down = False
+            logger.info("Station read model available again")
 ```
 
-- **`OperationalError`** covers refused connections, timeouts, a server shutting down and a dropped connection. **`InterfaceError`** covers a connection the driver has already closed.
+- **`OperationalError`** covers refused connections, timeouts, a server shutting down and a dropped connection. **`InterfaceError`** covers a connection the driver has already closed. **SQLAlchemy's pool `TimeoutError`** covers every pooled connection staying busy for the whole pool timeout (30 s by default): FastAPI runs up to 40 sync routes at once against a default pool of 15 connections, so a slow database under load reaches it, and it is as temporary as an outage.
 - **Everything else** (`ProgrammingError` for a changed schema, `DataError`, bugs) is left alone, so it becomes a `500` and is logged with its traceback. Those are faults to fix, not outages to wait out.
-- **Logging:** the warning holds the driver's message on one line, which names the host but never the password, as `adapters.database` already does. `_summary` is a short copy of the adapter's helper, because `views` and `adapters` are independent layers in the import-linter contract and must not import each other. The `503` handler does not log again.
+- **Logging:** the warning holds the driver's message on one line, which names the host but never the password, as `adapters.database` already does. Only the first failure of an outage is a warning; repeats are debug, and the first success afterwards logs at info that the store is back, so an outage doesn't log a warning per request. `_summary` is a short copy of the adapter's helper, because `views` and `adapters` are independent layers in the import-linter contract and must not import each other. The `503` handler does not log again.
 - `daily_max_readings` is wrapped too, so feature 5 gets the same behaviour for free.
 - The fake doesn't raise it on its own. Tests that need a `503` use a small failing stub (section 8).
 
@@ -222,6 +228,8 @@ def get_station_read_model(request: Request) -> StationReadModel:
 StationReadModelDep = Annotated[StationReadModel, Depends(get_station_read_model)]
 ```
 
+`get_app_settings` and `SettingsDep` in the same module give routes the app's `Settings` (stored on `app.state` by `create_app`), for the cache max-age.
+
 ### Lifespan
 
 ```python
@@ -261,8 +269,9 @@ def get_station(reference: str, read_model: StationReadModelDep) -> StationRespo
 
 - **Plain `def`**, so FastAPI runs the blocking read model in its thread pool (Req 6.5).
 - **The reference** is taken as Starlette decodes it, once, with no trimming or case change (Req 2.7, 2.8). A blank reference such as `%20` reaches the read model and gets a `404`. An encoded slash (`%2F`) is decoded before routing, so it matches no route and gets the plain `404`; EA references never contain one.
-- **`/api/v1/stations/`** (trailing slash) gets FastAPI's usual `307` redirect to `/api/v1/stations`.
-- **`HEAD`** is not added: FastAPI's `GET` routes don't answer it, so it gets a `405` problem. The frontend never sends one.
+- **`/api/v1/stations/`** (trailing slash) is a plain `404` problem: the app is built with `redirect_slashes=False`. FastAPI's usual `307` carries an absolute `Location` that can point at `http://` behind a TLS-terminating proxy.
+- **`HEAD`** is answered on both routes, as RFC 9110 requires of a server that answers `GET`: the routes are declared with `api_route(..., methods=["GET", "HEAD"])`, and the server leaves the body out, so status and headers (`ETag`, `Content-Length`, a `404` or `503` problem's headers) match the `GET`. `HEAD` is added to the CORS methods, and a `405` lists `Allow: GET, HEAD`. The OpenAPI hook drops the `HEAD` operations (they would only repeat the `GET`) and still reports any other duplicate operation id.
+- **Caching in OpenAPI** (*): `CACHED_RESPONSES` in `caching.py` documents the `ETag` and `Cache-Control` headers on the `200` and adds the `304`.
 
 ---
 
@@ -298,7 +307,8 @@ Responses are a `JSONResponse` subclass with `media_type = "application/problem+
 - **`type` values** are relative URIs (Decision 3). RFC 9457 allows that; a client resolves them against the request URL. No pages are served for them yet. They are module constants, so tests and feature 5 refer to them by name.
 - **Domain errors map through a dict** `{StationNotFoundError: ProblemType(...)}` read by one handler registered for `DomainError`. It walks the exception's class hierarchy (`type(exc).__mro__`), so a subclass maps like its parent. Feature 5 adds `MeasureNotFoundError` as one entry. An unmapped `DomainError` (such as `InvalidDomainValueError` escaping a DTO) is a bug, so it is a `500`.
 - **422 `errors`** hold `loc`, `msg` and `type` from Pydantic, not `input` or `ctx`, so a client's input is never echoed back.
-- **`instance`** is `request.url.path`, without the query string.
+- **`instance`** is the request path, without the query string, percent-encoded again (`request_instance`), because Starlette decodes it and RFC 9457 needs a URI reference. The same encoded path goes into log lines, so a `%0A` in a URL can't forge a log line.
+- **A non-standard status** on an `HTTPException` (such as `499`) keeps its code, with the title `Error`.
 - **A `503`** also sends `Retry-After: 30`, a hint that costs nothing.
 - **Handlers apply to the whole app**, not only `/api/v1`: an unknown path such as `/nope` gets a problem too. That is a superset of Req 4.2. `/health/ready` builds its own `503` response directly rather than raising, so it is untouched (Req 4.8).
 - **OpenAPI**: `ProblemDetail` is added to the components, and `COMMON_PROBLEM_RESPONSES` (`500`, `503`) plus the per-route `404` reference it with the `application/problem+json` media type. FastAPI's default `422` entry is replaced with the problem schema on routes that have parameters (Req 4.9).
@@ -347,7 +357,7 @@ If this task is skipped, the routes return their schema directly and nothing els
 | Unknown station | 404 problem, `station-not-found` | No (a normal answer) |
 | Unknown path, wrong method | 404 / 405 problem, `about:blank` | No |
 | Bad parameter (feature 5) | 422 problem, `validation-error`, with `errors` | No |
-| Database refused, timed out or dropped | 503 problem, `Retry-After: 30` | Warning, driver message on one line, no password |
+| Database refused, timed out or dropped, or connection pool exhausted | 503 problem, `Retry-After: 30` | Warning for the first failure of an outage, then debug; info when it recovers. Driver message on one line, no password |
 | Schema mismatch, bad SQL, bug | 500 problem, generic detail | Error with traceback |
 | Invalid row in the database | Not an error: the read model skips or blanks it (feature 3) | Warning, by the read model |
 
@@ -373,6 +383,7 @@ A new `tests/unit/entrypoints/conftest.py`:
 | `test_problems.py` (real wiring) | With no override, the shared `client` (closed port) gets a 503 problem from `GET /api/v1/stations` through the real `SqlStationReadModel`, with no `127.0.0.1` or password in the body. Proves the translation end to end without PostgreSQL |
 | `test_cors.py` | Allowed origin gets `Access-Control-Allow-Origin` on 200, 404, 503 and 500; refused origin gets none; preflight for `GET`; `ETag` exposed (*) (Req 7) |
 | `test_caching.py` * | `ETag` present and stable; changes when the data changes; `304` on a match, `*` and a weak match; `200` on a mismatch; `Cache-Control` from settings; no `ETag` on errors (Req 8) |
+| `test_head.py` | `HEAD` has the status and headers of `GET` and no body, for the list, a station and an unknown station; `304` on a match; `503` with the database down; one read model call |
 | `test_openapi.py` * | Both paths listed; `200` schemas; `404`, `500`, `503` reference `ProblemDetail` as `application/problem+json` (Req 9.5) |
 | `tests/unit/views/test_sql.py` (extend) | `SqlStationReadModel` over a closed port raises `ReadModelUnavailableError` from all three methods, with a generic message and the cause chained; the warning has no password |
 | `tests/unit/test_config.py` (extend, *) | `cache_max_age_seconds` default, override, and rejection of a negative value |
@@ -405,7 +416,7 @@ Comparing against `from_dto` of the shared expectations keeps one source of trut
 
 ## 12. Decisions in this design
 
-1. **`ReadModelUnavailableError` in the read model port**, raised for `OperationalError` and `InterfaceError` only. Other database errors stay `500`.
+1. **`ReadModelUnavailableError` in the read model port**, raised for `OperationalError`, `InterfaceError` and the pool's `TimeoutError` only. Other database errors stay `500`.
 2. **Problem `type` values:** `/problems/station-not-found`, `/problems/service-unavailable`, `/problems/validation-error`; `about:blank` otherwise.
 3. **`500`s come from a pure ASGI middleware inside CORS**, so the browser can read them.
 4. **Explicit `from_dto` mapping**, no `from_attributes`.
@@ -413,3 +424,16 @@ Comparing against `from_dto` of the shared expectations keeps one source of trut
 6. **Strong SHA-256 `ETag`** over the body bytes, `max-age` 300 by default (*).
 7. **Problem handlers cover the whole app**, not only `/api/v1`.
 8. **ADR 0004** for the error format.
+
+---
+
+## 13. Changes after code review (2026-12-18)
+
+The review of the first commit led to these changes, all reflected above:
+
+- The pool's `TimeoutError` is translated to `ReadModelUnavailableError` (`503`), not left as a `500` (§4).
+- `HEAD` is answered on both routes, and `405` lists `GET, HEAD` (§6).
+- An outage logs one warning, then debug, then info on recovery (§4).
+- `instance` and logged paths are percent-encoded; non-standard statuses keep their code (§7).
+- No trailing-slash redirect (§6). The OpenAPI document shows the caching headers and the `304` (§6, §8).
+- `_document_problems` always drops FastAPI's validation schemas instead of searching the document text for them.

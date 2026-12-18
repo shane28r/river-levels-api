@@ -43,19 +43,22 @@ def test_another_origin_is_not_allowed(api_client: TestClient) -> None:
     assert ALLOW_ORIGIN not in response.headers
 
 
-def test_a_preflight_for_get_succeeds(api_client: TestClient, allowed_origin: str) -> None:
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_a_preflight_for_a_read_succeeds(
+    api_client: TestClient, allowed_origin: str, method: str
+) -> None:
     response = api_client.options(
         "/api/v1/stations",
         headers={
             "Origin": allowed_origin,
-            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Method": method,
             "Access-Control-Request-Headers": "if-none-match",
         },
     )
 
     assert response.status_code == 200
     assert response.headers[ALLOW_ORIGIN] == allowed_origin
-    assert "GET" in response.headers["access-control-allow-methods"]
+    assert method in response.headers["access-control-allow-methods"]
 
 
 def test_the_etag_header_is_exposed_to_the_browser(

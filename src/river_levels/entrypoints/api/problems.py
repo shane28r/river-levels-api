@@ -6,12 +6,13 @@ or any other unexpected exception, is a logged ``500`` with a generic detail.
 See ``docs/adr/0004-problem-details.md``.
 """
 
-import json
 import logging
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -30,6 +31,8 @@ RETRY_AFTER_SECONDS = 30
 INTERNAL_ERROR_DETAIL = "An unexpected error occurred."
 UNAVAILABLE_DETAIL = "Station data is temporarily unavailable. Try again later."
 _SCHEMA_REF = "#/components/schemas/ProblemDetail"
+# RFC 3986 path characters that stay as they are; everything else is percent-encoded.
+_PATH_SAFE = "/:@!$&'()*+,;=-._~"
 
 
 class ProblemDetail(BaseModel):
@@ -109,6 +112,25 @@ def problem_response(
     )
 
 
+def request_instance(scope: Scope) -> str:
+    """The request path as a URI reference, for ``instance`` and for logs.
+
+    Starlette decodes the path, so it can hold spaces, newlines or other characters that are
+    not valid in a URI (and would forge log lines). They are percent-encoded again here. The
+    query string is left out.
+    """
+    path: str = scope["path"]
+    return quote(path, safe=_PATH_SAFE)
+
+
+def _phrase(status: int) -> str:
+    """The reason phrase for ``status``, or a plain fallback for a non-standard code."""
+    try:
+        return HTTPStatus(status).phrase
+    except ValueError:
+        return "Error"
+
+
 def internal_error_response(instance: str) -> ProblemResponse:
     """The generic ``500``: it never says what went wrong."""
     return problem_response(INTERNAL_ERROR, INTERNAL_ERROR_DETAIL, instance)
@@ -117,10 +139,10 @@ def internal_error_response(instance: str) -> ProblemResponse:
 async def _http_exception(request: Request, exc: Exception) -> Response:
     """No route (``404``), wrong method (``405``) and any other ``HTTPException``."""
     assert isinstance(exc, StarletteHTTPException)  # noqa: S101 - registered for this type only
-    phrase = HTTPStatus(exc.status_code).phrase
+    phrase = _phrase(exc.status_code)
     problem = ProblemType("about:blank", phrase, exc.status_code)
     detail = exc.detail if isinstance(exc.detail, str) else phrase
-    return problem_response(problem, detail, request.url.path, headers=exc.headers)
+    return problem_response(problem, detail, request_instance(request.scope), headers=exc.headers)
 
 
 async def _validation_error(request: Request, exc: Exception) -> Response:
@@ -132,18 +154,21 @@ async def _validation_error(request: Request, exc: Exception) -> Response:
     ]
     count = len(errors)
     detail = f"The request has {count} invalid value{'' if count == 1 else 's'}"
-    return problem_response(VALIDATION_ERROR, detail, request.url.path, errors=errors)
+    return problem_response(
+        VALIDATION_ERROR, detail, request_instance(request.scope), errors=errors
+    )
 
 
 async def _domain_error(request: Request, exc: Exception) -> Response:
     """Map a domain exception through ``DOMAIN_PROBLEMS``. An unmapped one is a bug: ``500``."""
     assert isinstance(exc, DomainError)  # noqa: S101 - registered for this type only
+    instance = request_instance(request.scope)
     for cls in type(exc).__mro__:
         problem = DOMAIN_PROBLEMS.get(cls)
         if problem is not None:
-            return problem_response(problem, str(exc), request.url.path)
-    logger.error("Unmapped domain error on %s %s", request.method, request.url.path, exc_info=exc)
-    return internal_error_response(request.url.path)
+            return problem_response(problem, str(exc), instance)
+    logger.error("Unmapped domain error on %s %s", request.method, instance, exc_info=exc)
+    return internal_error_response(instance)
 
 
 async def _unavailable(request: Request, exc: Exception) -> Response:
@@ -151,7 +176,7 @@ async def _unavailable(request: Request, exc: Exception) -> Response:
     return problem_response(
         SERVICE_UNAVAILABLE,
         UNAVAILABLE_DETAIL,
-        request.url.path,
+        request_instance(request.scope),
         headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
     )
 
@@ -184,7 +209,7 @@ COMMON_PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 
 def _document_problems(app: FastAPI) -> None:
-    """Add ``ProblemDetail`` to the schema components and use it for every ``422``.
+    """Add ``ProblemDetail`` to the schema components, use it for every ``422``, drop ``HEAD``.
 
     The responses refer to the schema by ``$ref`` under ``application/problem+json``, which
     FastAPI can't express through ``model=``, so the component is added here.
@@ -194,23 +219,39 @@ def _document_problems(app: FastAPI) -> None:
     def openapi() -> dict[str, Any]:
         if app.openapi_schema is not None:
             return app.openapi_schema
-        schema = build_openapi()
+        with warnings.catch_warnings():
+            # A GET and HEAD route shares one operation id; the HEAD operations are dropped
+            # below, and real duplicates are still reported after that.
+            warnings.filterwarnings("ignore", "Duplicate Operation ID", UserWarning)
+            schema = build_openapi()
         components = schema.setdefault("components", {}).setdefault("schemas", {})
         components["ProblemDetail"] = ProblemDetail.model_json_schema()
         for operations in schema.get("paths", {}).values():
+            # Routes that answer HEAD document only their GET: HEAD is GET without the body.
+            if "get" in operations:
+                operations.pop("head", None)
             for operation in operations.values():
                 responses = operation.get("responses", {})
                 if "422" in responses:
                     responses["422"] = problem_response_doc("Request validation failed")
-        # FastAPI's own validation error schemas are no longer referenced.
-        text = json.dumps(schema.get("paths", {}))
-        for name in ("HTTPValidationError", "ValidationError"):
-            if f'/{name}"' not in text:
-                components.pop(name, None)
+        _warn_on_duplicate_operation_ids(schema)
+        # Every 422 now uses ProblemDetail, so FastAPI's own validation schemas are unused.
+        components.pop("HTTPValidationError", None)
+        components.pop("ValidationError", None)
         app.openapi_schema = schema
         return schema
 
     app.openapi = openapi  # type: ignore[method-assign] # FastAPI's documented way to extend it
+
+
+def _warn_on_duplicate_operation_ids(schema: dict[str, Any]) -> None:
+    seen: set[str] = set()
+    for operations in schema.get("paths", {}).values():
+        for operation in operations.values():
+            operation_id = operation.get("operationId")
+            if operation_id in seen:
+                warnings.warn(f"Duplicate Operation ID {operation_id}", UserWarning, stacklevel=3)
+            seen.add(operation_id)
 
 
 class UnhandledErrorMiddleware:
@@ -242,5 +283,6 @@ class UnhandledErrorMiddleware:
         except Exception:
             if response_started:
                 raise
-            logger.exception("Unhandled error on %s %s", scope["method"], scope["path"])
-            await internal_error_response(scope["path"])(scope, receive, send)
+            instance = request_instance(scope)
+            logger.exception("Unhandled error on %s %s", scope["method"], instance)
+            await internal_error_response(instance)(scope, receive, send)

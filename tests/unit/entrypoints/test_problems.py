@@ -2,7 +2,7 @@ import logging
 from collections.abc import Iterator
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
@@ -50,7 +50,8 @@ def test_a_wrong_method_is_a_405_problem(api_client: TestClient) -> None:
 
     assert response.status_code == 405
     assert response.headers["content-type"] == PROBLEM
-    assert response.headers["allow"] == "GET"
+    # Starlette lists the route's methods in set order.
+    assert set(response.headers["allow"].split(", ")) == {"GET", "HEAD"}
     _assert_problem(
         response.json(),
         type="about:blank",
@@ -185,6 +186,57 @@ def test_instance_leaves_out_the_query_string(api_client: TestClient) -> None:
     response = api_client.get("/api/v1/stations/NOPE?x=1")
 
     assert response.json()["instance"] == "/api/v1/stations/NOPE"
+
+
+@pytest.mark.parametrize(
+    ("path", "instance"),
+    [
+        ("/api/v1/stations/A%20B", "/api/v1/stations/A%20B"),
+        ("/api/v1/stations/a%0Ab", "/api/v1/stations/a%0Ab"),
+        ("/api/v1/nope%22", "/api/v1/nope%22"),
+    ],
+)
+def test_instance_is_a_valid_uri_reference(
+    api_client: TestClient, path: str, instance: str
+) -> None:
+    response = api_client.get(path)
+
+    assert response.status_code == 404
+    assert response.json()["instance"] == instance
+
+
+def test_logged_paths_cannot_forge_log_lines(
+    make_client: MakeClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = make_client(FailingReadModel(RuntimeError("boom")))
+
+    client.get("/api/v1/stations/T1001%0AINFO%20forged")
+
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert record.getMessage() == "Unhandled error on GET /api/v1/stations/T1001%0AINFO%20forged"
+
+
+def test_a_trailing_slash_is_a_404_problem_not_a_redirect(api_client: TestClient) -> None:
+    response = api_client.get("/api/v1/stations/", follow_redirects=False)
+
+    assert response.status_code == 404
+    assert response.headers["content-type"] == PROBLEM
+    assert "location" not in response.headers
+
+
+def test_a_non_standard_status_keeps_its_code(settings: Settings) -> None:
+    app = create_app(settings)
+
+    @app.get("/test-only/teapot")
+    def teapot() -> None:
+        raise HTTPException(status_code=499, detail="Client went away")
+
+    with TestClient(app) as client:
+        response = client.get("/test-only/teapot")
+
+    assert response.status_code == 499
+    assert response.headers["content-type"] == PROBLEM
+    _assert_problem(response.json(), title="Error", status=499, detail="Client went away")
 
 
 def test_health_ready_keeps_its_own_503_body(client: TestClient) -> None:

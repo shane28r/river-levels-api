@@ -5,6 +5,7 @@ from typing import NoReturn, cast
 
 import pytest
 from sqlalchemy.exc import InterfaceError, OperationalError, ProgrammingError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session, sessionmaker
 
 from river_levels.adapters.database import create_engine_from_settings, make_session_factory
@@ -107,8 +108,20 @@ class _BrokenFactory(sessionmaker[Session]):
         return cast(Session, _BrokenSession(self._error))
 
 
-def test_a_closed_connection_is_unavailable_too() -> None:
-    error = InterfaceError("SELECT 1", {}, Exception("connection already closed"))
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            InterfaceError("SELECT 1", {}, Exception("connection already closed")),
+            id="closed-connection",
+        ),
+        pytest.param(
+            PoolTimeoutError("QueuePool limit of size 5 overflow 10 reached"),
+            id="pool-exhausted",
+        ),
+    ],
+)
+def test_a_closed_connection_or_a_full_pool_is_unavailable_too(error: Exception) -> None:
     read_model = SqlStationReadModel(_BrokenFactory(error))
 
     with pytest.raises(ReadModelUnavailableError) as excinfo:
@@ -123,3 +136,48 @@ def test_other_database_errors_are_not_translated() -> None:
 
     with pytest.raises(ProgrammingError):
         read_model.list_stations()
+
+
+class _ScriptedSession(_BrokenSession):
+    """Fails with the given error, or returns no rows when the error is ``None``."""
+
+    def __init__(self, error: Exception | None) -> None:
+        self._outcome = error
+
+    def execute(self, *args: object, **kwargs: object) -> list[object]:  # type: ignore[override]
+        if self._outcome is not None:
+            raise self._outcome
+        return []
+
+
+class _ScriptedFactory(sessionmaker[Session]):
+    """Each session it opens takes the next outcome from the script."""
+
+    def __init__(self, *outcomes: Exception | None) -> None:
+        super().__init__()
+        self._outcomes = list(outcomes)
+
+    def __call__(self, **local_kw: object) -> Session:
+        return cast(Session, _ScriptedSession(self._outcomes.pop(0)))
+
+
+def test_an_outage_warns_once_and_logs_the_recovery(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger="river_levels.views.sql")
+    refused = OperationalError("SELECT 1", {}, Exception("connection refused"))
+    read_model = SqlStationReadModel(_ScriptedFactory(refused, refused, refused, None, refused))
+
+    for _ in range(3):
+        with pytest.raises(ReadModelUnavailableError):
+            read_model.list_stations()
+    assert read_model.list_stations() == []
+    with pytest.raises(ReadModelUnavailableError):
+        read_model.list_stations()
+
+    levels = [(record.levelname, record.getMessage().split(":")[0]) for record in caplog.records]
+    assert levels == [
+        ("WARNING", "Station read model unavailable"),
+        ("DEBUG", "Station read model unavailable"),
+        ("DEBUG", "Station read model unavailable"),
+        ("INFO", "Station read model available again"),
+        ("WARNING", "Station read model unavailable"),
+    ]

@@ -4,6 +4,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from river_levels.config import Settings
+from river_levels.entrypoints.api.app import create_app
+
 PROBLEM_REF = {"$ref": "#/components/schemas/ProblemDetail"}
 
 
@@ -52,6 +55,35 @@ def test_error_responses_are_problem_details(
 
     for code in codes:
         assert responses[code]["content"] == {"application/problem+json": {"schema": PROBLEM_REF}}
+
+
+@pytest.mark.parametrize("path", ["/api/v1/stations", "/api/v1/stations/{reference}"])
+def test_caching_is_documented(openapi: dict[str, Any], path: str) -> None:
+    responses = _responses(openapi, path)
+
+    assert set(responses["200"]["headers"]) == {"ETag", "Cache-Control"}
+    assert "content" not in responses["304"]
+    assert "ETag" in responses["304"]["headers"]
+
+
+@pytest.mark.parametrize("path", ["/api/v1/stations", "/api/v1/stations/{reference}"])
+def test_head_is_left_out_of_the_document(openapi: dict[str, Any], path: str) -> None:
+    assert list(openapi["paths"][path]) == ["get"]
+
+
+def test_a_real_duplicate_operation_id_is_still_reported(settings: Settings) -> None:
+    app = create_app(settings)
+
+    @app.get("/test-only/a", operation_id="same")
+    def first() -> None:
+        return None
+
+    @app.get("/test-only/b", operation_id="same")
+    def second() -> None:
+        return None
+
+    with pytest.warns(UserWarning, match="Duplicate Operation ID same"):
+        app.openapi()
 
 
 def test_the_problem_schema_is_a_component(openapi: dict[str, Any]) -> None:

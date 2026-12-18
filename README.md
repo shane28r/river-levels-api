@@ -101,6 +101,8 @@ Endpoints live under `/api/v1`. The interactive docs at `/docs` show every schem
 curl -s http://localhost:8000/api/v1/stations
 ```
 
+Trimmed to two of the stations:
+
 ```json
 {
   "stations": [
@@ -129,6 +131,8 @@ curl -s http://localhost:8000/api/v1/stations
 curl -s http://localhost:8000/api/v1/stations/T1001
 ```
 
+Trimmed to one of the station's two measures:
+
 ```json
 {
   "reference": "T1001",
@@ -153,6 +157,8 @@ curl -s http://localhost:8000/api/v1/stations/T1001
 }
 ```
 
+Both endpoints also answer `HEAD`, with the same status and headers as `GET` and no body.
+
 Both endpoints send a strong `ETag` and `Cache-Control: public, max-age=300`. Send the tag back in `If-None-Match` to get `304 Not Modified` with no body when nothing has changed. The data is read fresh on every request; nothing is cached in the process.
 
 ### Errors
@@ -176,7 +182,7 @@ curl -s http://localhost:8000/api/v1/stations/NOPE
 | Status | `type` | When |
 |---|---|---|
 | 404 | `/problems/station-not-found` | No station has the reference |
-| 404, 405 | `about:blank` | No such path, or a method other than `GET` |
+| 404, 405 | `about:blank` | No such path (including a trailing slash, which is not redirected), or a method other than `GET` or `HEAD` |
 | 422 | `/problems/validation-error` | A parameter is invalid; the `errors` member lists each one |
 | 503 | `/problems/service-unavailable` | The database can't be reached; retry after the `Retry-After` seconds |
 | 500 | `about:blank` | Anything unexpected; the details are logged on the server, never sent |

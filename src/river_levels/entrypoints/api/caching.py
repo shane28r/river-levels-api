@@ -5,9 +5,30 @@ Nothing is cached in the process: a ``304`` saves the transfer, not the query.
 """
 
 import hashlib
+from typing import Any
 
 from fastapi import Request, Response
 from pydantic import BaseModel
+
+# OpenAPI entries for a cached endpoint: the 200's caching headers, and the 304.
+CACHED_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "headers": {
+            "ETag": {
+                "description": "Strong tag of the body. Send it back in `If-None-Match`.",
+                "schema": {"type": "string"},
+            },
+            "Cache-Control": {
+                "description": "`public, max-age=<seconds>` (`RIVER_LEVELS_CACHE_MAX_AGE_SECONDS`)",
+                "schema": {"type": "string"},
+            },
+        }
+    },
+    304: {
+        "description": "Not Modified: the `If-None-Match` tag is current. No body.",
+        "headers": {"ETag": {"description": "The current tag", "schema": {"type": "string"}}},
+    },
+}
 
 
 def cached_json_response(request: Request, body: BaseModel, max_age_seconds: int) -> Response:
