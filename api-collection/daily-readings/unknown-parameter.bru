@@ -1,0 +1,27 @@
+meta {
+  name: Unknown or repeated parameter (422)
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{apiUrl}}/stations/{{stationReference}}/readings/daily?from={{start}}
+  body: none
+  auth: none
+}
+
+params:query {
+  from: {{start}}
+}
+
+assert {
+  res.status: eq 422
+  res.headers["content-type"]: eq application/problem+json
+  res.body.type: eq /problems/validation-error
+  res.body.errors: isArray
+}
+
+docs {
+  Only `start`, `end` and `measure` are accepted, each at most once. A misspelt or repeated
+  parameter is a `422` rather than being silently ignored.
+}

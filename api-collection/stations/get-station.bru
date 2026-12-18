@@ -1,0 +1,29 @@
+meta {
+  name: Get station
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{apiUrl}}/stations/{{stationReference}}
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.reference: eq {{stationReference}}
+  res.body.measures: isArray
+  res.headers.etag: isDefined
+}
+
+script:post-response {
+  // Kept for "Get station, not modified", which sends it back in If-None-Match.
+  bru.setVar("stationEtag", res.getHeader("etag"));
+}
+
+docs {
+  One station in full: details, typical range and every measure.
+  The reference is matched exactly, including case. Change `stationReference` in the
+  environment to look at another station.
+}

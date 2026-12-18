@@ -246,6 +246,17 @@ curl -s http://localhost:8000/api/v1/stations/NOPE
 | `GET /station/{reference}/readingtypes` | Part of `GET /api/v1/stations/{reference}`, as `measures` |
 | `GET /station/{reference}/dailyreadings` | `GET /api/v1/stations/{reference}/readings/daily` (`YYYY-MM-DD` UTC dates, not instants; grouped by measure instead of one maximum across every measure; `422` for a bad date or range, not ignored; the limit in the error matches the real one) |
 
+### Trying it with Bruno
+
+[`api-collection/`](api-collection/) is a [Bruno](https://www.usebruno.com/) collection with a request for every endpoint and the main error cases, each with assertions. Install the app with `brew install --cask bruno` and the CLI with `npm install -g @usebruno/cli`, start the API with `make run`, then:
+
+```bash
+cd api-collection
+bru run -r
+```
+
+See [api-collection/README.md](api-collection/README.md) for opening it in the app and pointing it at another station.
+
 ## Integration tests
 
 Integration tests live in `tests/integration/` and need a PostgreSQL server. Each run creates a database called `river_levels_test_<random>`, loads `db/schema.sql` and `db/seed.sql` into it, runs every test inside a transaction that is rolled back, and drops that database at the end. It never touches any other database, so it is safe to point at the server that holds your real data.

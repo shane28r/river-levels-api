@@ -1,0 +1,17 @@
+vars:pre-request {
+  baseUrl: http://localhost:8000
+  apiUrl: {{baseUrl}}/api/v1
+  stationReference: T1001
+  measureId: T1001-level-stage-i-15_min-mASD
+  start: 2026-12-01
+  end: 2026-12-02
+}
+
+docs {
+  # River Levels API
+
+  Requests for every endpoint, with the error cases worth checking by hand.
+  Start the API with `make run`, then send any request or run a folder. The variables above
+  are the defaults; the `local` environment, or a `--env-var` on the command line, overrides
+  them. See `README.md` in this folder.
+}

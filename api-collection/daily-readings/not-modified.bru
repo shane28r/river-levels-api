@@ -1,0 +1,39 @@
+meta {
+  name: Daily readings, not modified (304)
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{apiUrl}}/stations/{{stationReference}}/readings/daily?start={{start}}&end={{end}}
+  body: none
+  auth: none
+}
+
+params:query {
+  start: {{start}}
+  end: {{end}}
+}
+
+headers {
+  If-None-Match: {{dailyEtag}}
+}
+
+assert {
+  res.status: eq 304
+}
+
+tests {
+  test("sends back the same ETag", function () {
+    expect(res.getHeader("etag")).to.equal(bru.getVar("dailyEtag"));
+  });
+
+  test("has no body", function () {
+    expect(res.getBody() || "").to.be.empty;
+  });
+}
+
+docs {
+  Sends back the `ETag` from "Daily readings, date range", so the API answers
+  `304 Not Modified` with no body. Run that request first.
+}

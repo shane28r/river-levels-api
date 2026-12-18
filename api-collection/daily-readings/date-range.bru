@@ -1,0 +1,33 @@
+meta {
+  name: Daily readings, date range
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{apiUrl}}/stations/{{stationReference}}/readings/daily?start={{start}}&end={{end}}
+  body: none
+  auth: none
+}
+
+params:query {
+  start: {{start}}
+  end: {{end}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.start: eq {{start}}
+  res.body.end: eq {{end}}
+  res.headers.etag: isDefined
+}
+
+script:post-response {
+  // Kept for "Daily readings, not modified", which sends it back in If-None-Match.
+  bru.setVar("dailyEtag", res.getHeader("etag"));
+}
+
+docs {
+  The highest value of each measure on each UTC day from `start` to `end`, both inclusive.
+  Dates are `YYYY-MM-DD`. Days with no readings are left out.
+}

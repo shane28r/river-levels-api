@@ -1,0 +1,22 @@
+meta {
+  name: Station not found (404)
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{apiUrl}}/stations/NOPE
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 404
+  res.headers["content-type"]: eq application/problem+json
+  res.body.type: eq /problems/station-not-found
+  res.body.instance: eq /api/v1/stations/NOPE
+}
+
+docs {
+  An unknown reference is a `404` Problem Details body, not a `500`.
+}
