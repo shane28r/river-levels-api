@@ -12,6 +12,7 @@ ENV_VARS = (
     "RIVER_LEVELS_CORS_ORIGINS",
     "RIVER_LEVELS_DATABASE_URL",
     "RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS",
+    "RIVER_LEVELS_CACHE_MAX_AGE_SECONDS",
 )
 
 
@@ -32,6 +33,7 @@ def test_defaults_apply_when_no_environment_is_set() -> None:
     assert settings.cors_origins == ["http://localhost:5173"]
     assert settings.database_url.get_secret_value() == DEFAULT_DATABASE_URL
     assert settings.database_connect_timeout_seconds == 5
+    assert settings.cache_max_age_seconds == 300
 
 
 def test_environment_variables_override_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,4 +119,18 @@ def test_connect_timeout_must_be_positive(monkeypatch: pytest.MonkeyPatch, timeo
     monkeypatch.setenv("RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS", timeout)
 
     with pytest.raises(ValidationError, match="database_connect_timeout_seconds"):
+        Settings()
+
+
+@pytest.mark.parametrize("seconds", ["0", "60"])
+def test_cache_max_age_can_be_set(monkeypatch: pytest.MonkeyPatch, seconds: str) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_CACHE_MAX_AGE_SECONDS", seconds)
+
+    assert Settings().cache_max_age_seconds == int(seconds)
+
+
+def test_cache_max_age_must_not_be_negative(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_CACHE_MAX_AGE_SECONDS", "-1")
+
+    with pytest.raises(ValidationError, match="cache_max_age_seconds"):
         Settings()

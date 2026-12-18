@@ -4,18 +4,33 @@ Two statements: one for stations (the list and the lookup share it) and one for 
 The rules for what each row means live in `river_levels.views.mapping`.
 """
 
-from collections.abc import Sequence
+import logging
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import Row, bindparam, text
+from sqlalchemy.exc import (
+    DBAPIError,
+    InterfaceError,
+    OperationalError,
+    SQLAlchemyError,
+)
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session, sessionmaker
 
 from river_levels.domain.exceptions import MeasureNotFoundError, StationNotFoundError
 from river_levels.domain.model import DailyReading
 from river_levels.views.dtos import StationDetail, StationSummary
 from river_levels.views.mapping import MappedStation, MeasureRow, StationRow, map_station_rows
-from river_levels.views.port import StationReadModel, check_date_range
+from river_levels.views.port import (
+    ReadModelUnavailableError,
+    StationReadModel,
+    check_date_range,
+)
+
+logger = logging.getLogger(__name__)
 
 _STATIONS_SELECT = """
 SELECT s.id, s.station_reference, s.label, s.town, s.river_name,
@@ -67,21 +82,22 @@ class SqlStationReadModel(StationReadModel):
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
+        self._availability = _Availability()
 
     def list_stations(self) -> list[StationSummary]:
-        with self._session_factory() as session:
+        with self._availability.translate(), self._session_factory() as session:
             mapped = _stations(session, None)
         return [station.detail.summary() for station in mapped]
 
     def get_station(self, reference: str) -> StationDetail:
-        with self._session_factory() as session:
+        with self._availability.translate(), self._session_factory() as session:
             return _station(session, reference).detail
 
     def daily_max_readings(
         self, reference: str, measure_id: str | None, start: date, end: date
     ) -> list[DailyReading]:
         check_date_range(start, end)
-        with self._session_factory() as session:
+        with self._availability.translate(), self._session_factory() as session:
             station = _station(session, reference)
             measure_ids = [measure.id for measure in station.detail.measures]
             if measure_id is not None:
@@ -100,6 +116,52 @@ class SqlStationReadModel(StationReadModel):
                 },
             )
             return [DailyReading(row.day, row.measure_id, row.max_value) for row in rows]
+
+
+class _Availability:
+    """Turns "can't reach the database" into `ReadModelUnavailableError`, and logs outages.
+
+    Only `OperationalError` (refused, timed out, dropped), `InterfaceError` (connection
+    already closed) and SQLAlchemy's pool `TimeoutError` (every pooled connection stayed busy
+    for the whole pool timeout) count. Anything else, such as a changed schema, is a fault to
+    fix and is left to propagate.
+
+    The first failure of an outage is a warning; repeats are debug, so an outage doesn't log a
+    warning per request. The first success afterwards logs that the store is back. Calls run in
+    several threads, so two requests racing at the start of an outage may both warn; that is
+    harmless.
+    """
+
+    def __init__(self) -> None:
+        self._down = False
+
+    @contextmanager
+    def translate(self) -> Iterator[None]:
+        try:
+            yield
+        except (OperationalError, InterfaceError, PoolTimeoutError) as error:
+            level = logging.DEBUG if self._down else logging.WARNING
+            self._down = True
+            logger.log(
+                level,
+                "Station read model unavailable: %s: %s",
+                type(error).__name__,
+                _summary(error),
+            )
+            raise ReadModelUnavailableError from error
+        if self._down:
+            self._down = False
+            logger.info("Station read model available again")
+
+
+def _summary(error: SQLAlchemyError) -> str:
+    """The driver's message on one line, without SQLAlchemy's SQL echo and help link.
+
+    A copy of the adapter's helper: `views` and `adapters` are independent layers.
+    The driver's message names the host but never the password.
+    """
+    detail = error.orig if isinstance(error, DBAPIError) else error
+    return " ".join(str(detail).split())
 
 
 def _station(session: Session, reference: str) -> MappedStation:

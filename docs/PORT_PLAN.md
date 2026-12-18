@@ -107,7 +107,7 @@ graph LR
   F3 --> F5[5 daily-readings-api]
 ```
 
-Features 1 and 2 can run in parallel. Features 4 and 5 can run in parallel once 3 is merged.
+Features 1 and 2 can run in parallel. Feature 5 builds on feature 4's shared HTTP pieces (now done).
 
 ### Feature 1: `domain-model`
 
@@ -160,6 +160,7 @@ Features 1 and 2 can run in parallel. Features 4 and 5 can run in parallel once 
 
 ### Feature 4: `stations-api`
 
+- **Status:** done. Requirements, design and tasks in `docs/features/stations-api/`.
 - **Size:** M
 - **Depends on:** 3
 - **Layer:** `entrypoints/api/`
@@ -169,7 +170,7 @@ Features 1 and 2 can run in parallel. Features 4 and 5 can run in parallel once 
   - Pydantic v2 response schemas, separate from domain types
   - RFC 9457 Problem Details: 404 for an unknown station (Java returns 500)
   - CORS for the React frontend's origin, from settings
-  - `ETag` and `Cache-Control` on the list, replacing Java's never-refreshed in-memory cache (optional, marked `*`)
+  - `ETag` and `Cache-Control` on both endpoints, replacing Java's never-refreshed in-memory cache (optional, marked `*`)
 - **Not in scope:** filters, pagination, rivers. Those are later OVERVIEW work.
 - **Java sources:** `api/station/StationController.java`, `StationRecord.java`, `StationListRecord.java`, `StationReadingTypeRecord.java`, `StationReadingTypeShortRecord.java`. Tests: `StationControllerTest.java`, `StationListRecordTest.java`, `StationRecordTest.java`.
 - **Tests:** API tests with `tests.fakes.FakeStationReadModel` (fast), and one end-to-end test against the seeded database.
@@ -178,7 +179,7 @@ Features 1 and 2 can run in parallel. Features 4 and 5 can run in parallel once 
 ### Feature 5: `daily-readings-api`
 
 - **Size:** S to M
-- **Depends on:** 3. Shares the error handling and CORS set up in feature 4, so start after 4 or agree the shared pieces first.
+- **Depends on:** 3 and 4. Feature 4 built the shared pieces: the Problem Details handlers and table in `entrypoints/api/problems.py` (422 with an `errors` member already works for any validation error), `ReadModelUnavailableError` (503, raised by `daily_max_readings` too), the `/api/v1` prefix, the read model dependency, CORS and `cached_json_response` for `ETag`s. Add `MeasureNotFoundError` to `DOMAIN_PROBLEMS` with its own `type` (for example `/problems/measure-not-found`) and route a `ValueError` from bad dates to a 422 before calling the read model. A 422's `errors` keep Pydantic's `msg`, which for a custom validator is `"Value error, <your message>"`, so validator messages must not include the rejected value, or the input is echoed back after all. Declare the route with `methods=["GET", "HEAD"]` and `responses=CACHED_RESPONSES` like the station routes.
 - **Layer:** `entrypoints/api/`
 - **Scope:**
   - `GET /api/v1/stations/{reference}/readings/daily?start&end&measure`
@@ -189,7 +190,7 @@ Features 1 and 2 can run in parallel. Features 4 and 5 can run in parallel once 
   - The response groups values by measure, so level and flow never mix
 - **Java sources:** `api/station_reading/StationReadingController.java`, `StationReadingService.java`, `StationDailyReading.java`, `StationDailyReadingRecord.java`, `StationDailyReadingCompositeKey.java`. Tests: `StationReadingControllerTest.java`, `StationReadingServiceTest.java`, `StationDailyReadingRecordTest.java`, `StationReadingTestUtils.java`.
 - **Tests:** unit tests for the date defaulting and validation (a good fit for parametrised tests), and API tests with `tests.fakes.FakeStationReadModel` and an end-to-end test as in feature 4.
-- **Wiring:** use the `SqlStationReadModel` that feature 4 builds in the app lifespan. Its `daily_max_readings` takes inclusive UTC dates and raises `ValueError` if `start` is after `end` or either is a `datetime`, so validate first.
+- **Wiring:** use the `SqlStationReadModel` that feature 4 builds in the app lifespan, through `StationReadModelDep`. Its `daily_max_readings` takes inclusive UTC dates and raises `ValueError` if `start` is after `end` or either is a `datetime`, so validate first.
 
 ---
 

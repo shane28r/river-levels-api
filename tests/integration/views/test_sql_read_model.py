@@ -8,12 +8,14 @@ from typing import Any
 
 import pytest
 from sqlalchemy import URL, Connection, Engine, bindparam, create_engine, event, text
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session, sessionmaker
 
 from river_levels.adapters.database import make_session_factory
+from river_levels.config import Settings
 from river_levels.domain.exceptions import MeasureNotFoundError, StationNotFoundError
 from river_levels.domain.model import DailyReading
-from river_levels.views import SqlStationReadModel
+from river_levels.views import ReadModelUnavailableError, SqlStationReadModel
 from river_levels.views.sql import DAILY_MAX_SQL
 from tests.integration.views.seed_data import (
     DEC_1,
@@ -436,3 +438,21 @@ def test_the_list_is_one_query_however_many_stations(
 
     assert len(after) == len(before) + 20
     assert count_before == count_after == 1
+
+
+def test_a_full_connection_pool_is_unavailable_not_a_crash(test_settings: Settings) -> None:
+    # One pooled connection, already taken: the next checkout gives up after 0.1 s.
+    engine = create_engine(
+        test_settings.database_url.get_secret_value(),
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=0.1,
+    )
+    read_model = SqlStationReadModel(make_session_factory(engine))
+    try:
+        with engine.connect(), pytest.raises(ReadModelUnavailableError) as excinfo:
+            read_model.list_stations()
+    finally:
+        engine.dispose()
+
+    assert isinstance(excinfo.value.__cause__, PoolTimeoutError)

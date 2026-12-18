@@ -21,18 +21,33 @@ def check_date_range(start: date, end: date) -> None:
         raise ValueError(f"start must not be after end: got start={start}, end={end}")
 
 
+class ReadModelUnavailableError(Exception):
+    """The read model's data store can't be reached right now. Retrying later may work.
+
+    The message is fixed and generic: it never carries the host, user, password or driver text.
+    It is not a `DomainError`: an unreachable database says nothing about stations.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("The station data store is unavailable")
+
+
 class StationReadModel(abc.ABC):
     """Read-only queries over stations, their measures and their daily maxima."""
 
     @abc.abstractmethod
     def list_stations(self) -> Sequence[StationSummary]:
-        """Every station, one per reference, ordered by reference."""
+        """Every station, one per reference, ordered by reference.
+
+        Raises `ReadModelUnavailableError` if the data store can't be reached.
+        """
 
     @abc.abstractmethod
     def get_station(self, reference: str) -> StationDetail:
         """The station with exactly this reference.
 
-        Raises `StationNotFoundError` if there is none.
+        Raises `StationNotFoundError` if there is none, and `ReadModelUnavailableError` if the
+        data store can't be reached.
         """
 
     @abc.abstractmethod
@@ -46,5 +61,6 @@ class StationReadModel(abc.ABC):
         whatever the database's collation. Days with no readings are absent.
 
         Raises `ValueError` for a bad range (see `check_date_range`), `StationNotFoundError` for
-        an unknown reference, and `MeasureNotFoundError` for a measure the station doesn't have.
+        an unknown reference, `MeasureNotFoundError` for a measure the station doesn't have,
+        and `ReadModelUnavailableError` if the data store can't be reached.
         """
