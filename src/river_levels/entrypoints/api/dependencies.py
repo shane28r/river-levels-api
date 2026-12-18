@@ -1,5 +1,6 @@
 """FastAPI dependencies shared by the routes."""
 
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -20,5 +21,23 @@ def get_app_settings(request: Request) -> Settings:
     return settings
 
 
+def get_now() -> datetime:
+    """The current time in UTC. Tests override this dependency with a fixed time."""
+    return datetime.now(UTC)
+
+
+NowDep = Annotated[datetime, Depends(get_now)]
+
+
+def get_today(now: NowDep) -> date:
+    """The current UTC date. Tests override this dependency with a fixed date.
+
+    FastAPI resolves it, and ``get_now``, once per request, so a default range can't straddle
+    midnight.
+    """
+    return now.date()
+
+
 StationReadModelDep = Annotated[StationReadModel, Depends(get_station_read_model)]
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
+TodayDep = Annotated[date, Depends(get_today)]

@@ -1,7 +1,11 @@
-"""API fixtures: the real app with the read model replaced by the fake or a failing stub."""
+"""API fixtures: the real app with the read model replaced by the fake or a failing stub.
+
+Every app here also has "now" fixed at ``NOW`` and "today" at ``TODAY``, so default date
+ranges are predictable.
+"""
 
 from collections.abc import Callable, Iterator, Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from fastapi import FastAPI
@@ -10,10 +14,19 @@ from fastapi.testclient import TestClient
 from river_levels.config import Settings
 from river_levels.domain.model import DailyReading
 from river_levels.entrypoints.api.app import create_app
-from river_levels.entrypoints.api.dependencies import get_station_read_model
+from river_levels.entrypoints.api.dependencies import (
+    get_now,
+    get_station_read_model,
+    get_today,
+)
 from river_levels.views import StationDetail, StationReadModel, StationSummary
 from tests.fakes import FakeStationReadModel
-from tests.integration.views.seed_data import STATIONS
+from tests.integration.views.seed_data import DAILY_MAXIMA, STATIONS
+
+TODAY = date(2026, 12, 18)
+"""The UTC date every test app treats as today."""
+NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+"""The time every test app treats as now: midday on ``TODAY``."""
 
 MakeClient = Callable[[StationReadModel], TestClient]
 """Builds a client whose app uses the given read model."""
@@ -44,6 +57,12 @@ class CountingReadModel(StationReadModel):
         self.inner = inner
         self.list_calls = 0
         self.references: list[str] = []
+        self.daily_calls: list[tuple[str, str | None, date, date]] = []
+
+    @property
+    def calls(self) -> int:
+        """Every call made, of any kind."""
+        return self.list_calls + len(self.references) + len(self.daily_calls)
 
     def list_stations(self) -> Sequence[StationSummary]:
         self.list_calls += 1
@@ -56,18 +75,21 @@ class CountingReadModel(StationReadModel):
     def daily_max_readings(
         self, reference: str, measure_id: str | None, start: date, end: date
     ) -> Sequence[DailyReading]:
+        self.daily_calls.append((reference, measure_id, start, end))
         return self.inner.daily_max_readings(reference, measure_id, start, end)
 
 
 def use_read_model(app: FastAPI, read_model: StationReadModel) -> None:
-    """Make every route of ``app`` use ``read_model``."""
+    """Make every route of ``app`` use ``read_model``, with now fixed at ``NOW``."""
     app.dependency_overrides[get_station_read_model] = lambda: read_model
+    app.dependency_overrides[get_now] = lambda: NOW
+    app.dependency_overrides[get_today] = lambda: TODAY
 
 
 @pytest.fixture
 def fake_read_model() -> CountingReadModel:
-    """The seed stations, in a fake that counts its calls."""
-    return CountingReadModel(FakeStationReadModel(stations=STATIONS))
+    """The seed stations and their daily maxima, in a fake that counts its calls."""
+    return CountingReadModel(FakeStationReadModel(stations=STATIONS, readings=DAILY_MAXIMA))
 
 
 @pytest.fixture

@@ -48,6 +48,7 @@ Settings are read from environment variables prefixed with `RIVER_LEVELS_`, or f
 | `RIVER_LEVELS_DATABASE_URL` | `postgresql+psycopg://localhost:5432/river_levels` | The PostgreSQL database to read. Kept secret in logs and reprs. A plain `postgresql://` URL works too |
 | `RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS` | `5` | How long a connection attempt waits before giving up |
 | `RIVER_LEVELS_CACHE_MAX_AGE_SECONDS` | `300` | `Cache-Control: max-age` on read endpoints; clients revalidate with the `ETag` after it |
+| `RIVER_LEVELS_DAILY_READINGS_MAX_DAYS` | `1827` | The longest range, in days counting both ends, that one daily readings request may ask for. At least `365`, so the default range always fits |
 | `RIVER_LEVELS_TEST_DATABASE_URL` | none | Integration tests only: the server where they create their throwaway database |
 
 ## Database
@@ -96,6 +97,7 @@ Endpoints live under `/api/v1`. The interactive docs at `/docs` show every schem
 |---|---|
 | `GET /api/v1/stations` | Every station, ordered by reference, with its location and a short list of its measures |
 | `GET /api/v1/stations/{reference}` | One station in full: details, typical range and every measure. The reference is matched exactly, including case |
+| `GET /api/v1/stations/{reference}/readings/daily` | The highest value of each of the station's measures on each UTC day in a range, grouped by measure |
 
 ```bash
 curl -s http://localhost:8000/api/v1/stations
@@ -157,9 +159,56 @@ Trimmed to one of the station's two measures:
 }
 ```
 
-Both endpoints also answer `HEAD`, with the same status and headers as `GET` and no body.
+### Daily readings
 
-Both endpoints send a strong `ETag` and `Cache-Control: public, max-age=300`. Send the tag back in `If-None-Match` to get `304 Not Modified` with no body when nothing has changed. The data is read fresh on every request; nothing is cached in the process.
+`GET /api/v1/stations/{reference}/readings/daily` takes three optional query parameters:
+
+| Parameter | Meaning |
+|---|---|
+| `start` | First UTC day, `YYYY-MM-DD`, inclusive |
+| `end` | Last UTC day, `YYYY-MM-DD`, inclusive, at most `9999-12-30` |
+| `measure` | One of the station's measure ids, matched exactly. Leave it out for every measure |
+
+With neither date, the range is the last 365 days up to today (UTC). With only `start`, `end` is 364 days later; with only `end`, `start` is 364 days earlier, so a default range is always 365 days counting both ends. A range may cover at most `RIVER_LEVELS_DAILY_READINGS_MAX_DAYS` days (1827, five years, unless configured). The response echoes the `start` and `end` it used. Dates only: a time of day or a Unix timestamp is a `422`. So is a parameter given twice or one the endpoint doesn't know (such as a misspelt `strat`), so a bad or mistyped date is never silently replaced by a default. See [ADR 0005](docs/adr/0005-daily-readings-dates.md).
+
+```bash
+curl -s "http://localhost:8000/api/v1/stations/T1001/readings/daily?start=2026-12-01&end=2026-12-02"
+```
+
+```json
+{
+  "reference": "T1001",
+  "start": "2026-12-01",
+  "end": "2026-12-02",
+  "measures": [
+    {
+      "id": "T1001-flow--i-15_min-m3_s",
+      "parameter": "flow",
+      "qualifier": null,
+      "unit": "m3/s",
+      "readings": [{"date": "2026-12-01", "max_value": 12.5}]
+    },
+    {
+      "id": "T1001-level-stage-i-15_min-mASD",
+      "parameter": "level",
+      "qualifier": "Stage",
+      "unit": "mASD",
+      "readings": [
+        {"date": "2026-12-01", "max_value": 0.9},
+        {"date": "2026-12-02", "max_value": 0.4}
+      ]
+    }
+  ]
+}
+```
+
+Every measure of the station is listed, in the station's order, each with its own unit, so level and flow never mix. A measure with no readings in the range has an empty `readings` list, and days with no readings are left out.
+
+### HTTP behaviour
+
+Every `/api/v1` endpoint also answers `HEAD`, with the same status and headers as `GET` and no body.
+
+Every `/api/v1` endpoint sends a strong `ETag` and `Cache-Control: public, max-age=300`. A daily readings request with no dates covers the 365 days up to today, so its `max-age` is cut short at midnight UTC, when that range moves on. Send the tag back in `If-None-Match` to get `304 Not Modified` with no body when nothing has changed. The data is read fresh on every request; nothing is cached in the process.
 
 ### Errors
 
@@ -182,8 +231,9 @@ curl -s http://localhost:8000/api/v1/stations/NOPE
 | Status | `type` | When |
 |---|---|---|
 | 404 | `/problems/station-not-found` | No station has the reference |
+| 404 | `/problems/measure-not-found` | The station has no measure with the `measure` id |
 | 404, 405 | `about:blank` | No such path (including a trailing slash, which is not redirected), or a method other than `GET` or `HEAD` |
-| 422 | `/problems/validation-error` | A parameter is invalid; the `errors` member lists each one |
+| 422 | `/problems/validation-error` | A parameter is invalid, repeated or unknown, or the date range is reversed or too long; the `errors` member lists each problem |
 | 503 | `/problems/service-unavailable` | The database can't be reached; retry after the `Retry-After` seconds |
 | 500 | `about:blank` | Anything unexpected; the details are logged on the server, never sent |
 
@@ -194,7 +244,7 @@ curl -s http://localhost:8000/api/v1/stations/NOPE
 | `GET /station` | `GET /api/v1/stations` (wrapped in `{"stations": [...]}`; `location` is `null`, not `0.0`, when missing) |
 | `GET /station/{reference}` | `GET /api/v1/stations/{reference}` (`404` problem for an unknown station, not `500`; `typical_range` is `null`, not `-1`, when missing) |
 | `GET /station/{reference}/readingtypes` | Part of `GET /api/v1/stations/{reference}`, as `measures` |
-| `GET /station/{reference}/dailyreadings` | Not yet: the daily readings endpoint is the next feature |
+| `GET /station/{reference}/dailyreadings` | `GET /api/v1/stations/{reference}/readings/daily` (`YYYY-MM-DD` UTC dates, not instants; grouped by measure instead of one maximum across every measure; `422` for a bad date or range, not ignored; the limit in the error matches the real one) |
 
 ## Integration tests
 
@@ -240,7 +290,7 @@ Dependencies point inward: `entrypoints` → `service_layer` / `adapters` / `vie
 - [x] Phase 1a: domain model (decisions recorded in [docs/adr/](docs/adr/))
 - [ ] Phase 1b: persistence (database connection, test setup and the station read model done)
 - [ ] Phase 2: ingestion from the Environment Agency
-- [ ] Phase 3: read API for the frontend (station endpoints done)
+- [ ] Phase 3: read API for the frontend (station and daily readings endpoints done)
 - [ ] Phase 4: events and alerts
 - [ ] Phase 5: hardening
 

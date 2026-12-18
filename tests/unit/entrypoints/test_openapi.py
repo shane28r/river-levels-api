@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from river_levels.config import Settings
 from river_levels.entrypoints.api.app import create_app
+from tests.integration.views.seed_data import FLOW_102, LEVEL_101
 
 PROBLEM_REF = {"$ref": "#/components/schemas/ProblemDetail"}
 
@@ -21,9 +22,13 @@ def _responses(openapi: dict[str, Any], path: str) -> dict[str, Any]:
     return responses
 
 
-def test_both_station_paths_are_listed(openapi: dict[str, Any]) -> None:
-    assert "/api/v1/stations" in openapi["paths"]
-    assert "/api/v1/stations/{reference}" in openapi["paths"]
+DAILY = "/api/v1/stations/{reference}/readings/daily"
+PATHS = ["/api/v1/stations", "/api/v1/stations/{reference}", DAILY]
+
+
+def test_every_station_path_is_listed(openapi: dict[str, Any]) -> None:
+    for path in PATHS:
+        assert path in openapi["paths"]
 
 
 @pytest.mark.parametrize(
@@ -31,6 +36,7 @@ def test_both_station_paths_are_listed(openapi: dict[str, Any]) -> None:
     [
         ("/api/v1/stations", "StationListResponse"),
         ("/api/v1/stations/{reference}", "StationResponse"),
+        (DAILY, "DailyReadingsResponse"),
     ],
 )
 def test_the_200_response_documents_the_schema(
@@ -46,6 +52,7 @@ def test_the_200_response_documents_the_schema(
     [
         ("/api/v1/stations", ["500", "503"]),
         ("/api/v1/stations/{reference}", ["404", "422", "500", "503"]),
+        (DAILY, ["404", "422", "500", "503"]),
     ],
 )
 def test_error_responses_are_problem_details(
@@ -57,7 +64,7 @@ def test_error_responses_are_problem_details(
         assert responses[code]["content"] == {"application/problem+json": {"schema": PROBLEM_REF}}
 
 
-@pytest.mark.parametrize("path", ["/api/v1/stations", "/api/v1/stations/{reference}"])
+@pytest.mark.parametrize("path", PATHS)
 def test_caching_is_documented(openapi: dict[str, Any], path: str) -> None:
     responses = _responses(openapi, path)
 
@@ -66,7 +73,7 @@ def test_caching_is_documented(openapi: dict[str, Any], path: str) -> None:
     assert "ETag" in responses["304"]["headers"]
 
 
-@pytest.mark.parametrize("path", ["/api/v1/stations", "/api/v1/stations/{reference}"])
+@pytest.mark.parametrize("path", PATHS)
 def test_head_is_left_out_of_the_document(openapi: dict[str, Any], path: str) -> None:
     assert list(openapi["paths"][path]) == ["get"]
 
@@ -107,3 +114,32 @@ def test_the_document_is_built_once(api_client: TestClient) -> None:
     first = app.openapi()
 
     assert app.openapi() is first
+
+
+def test_the_daily_readings_responses_are_documented(openapi: dict[str, Any]) -> None:
+    assert set(_responses(openapi, DAILY)) == {"200", "304", "404", "422", "500", "503"}
+
+
+def test_the_daily_readings_query_parameters_are_documented(openapi: dict[str, Any]) -> None:
+    parameters = {
+        parameter["name"]: parameter
+        for parameter in openapi["paths"][DAILY]["get"]["parameters"]
+        if parameter["in"] == "query"
+    }
+
+    assert set(parameters) == {"start", "end", "measure"}
+    for parameter in parameters.values():
+        assert parameter["required"] is False
+    assert "YYYY-MM-DD" in parameters["start"]["description"]
+    assert "365 days" in parameters["start"]["description"]
+    assert "1827" in parameters["end"]["description"]
+    assert "today" in parameters["end"]["description"]
+    measure_schema = parameters["measure"]["schema"]["anyOf"][0]
+    assert measure_schema == {"type": "string", "maxLength": 255}
+
+
+def test_the_daily_readings_example_uses_the_seed_data(openapi: dict[str, Any]) -> None:
+    example = openapi["components"]["schemas"]["DailyReadingsResponse"]["examples"][0]
+
+    assert example["reference"] == "T1001"
+    assert [measure["id"] for measure in example["measures"]] == [FLOW_102, LEVEL_101]

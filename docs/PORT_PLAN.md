@@ -38,7 +38,7 @@ Spring Boot, Spring Data JPA, PostgreSQL 18. Source: `river-levels-api/src/main/
 | `GET /station` | All stations: reference, label, lat, lon, and the short form of each reading type (parameter and qualifier). Cached in a controller field forever. |
 | `GET /station/{reference}` | One station: reference, label, town, river, EA area, EA region, lat, lon, typical range high and low. |
 | `GET /station/{reference}/readingtypes` | The station's reading types: measure, parameter, qualifier, datum type, period, unit, value type. |
-| `GET /station/{reference}/dailyreadings?start&end` | `[{timestamp, value}]` daily maximum from the `max_reading_per_day` view. ISO instants. With neither given it uses the last 365 days. With one given, the other is that value plus or minus 365 days. Rejects ranges over 5 years. |
+| `GET /station/{reference}/dailyreadings?start&end` | `[{timestamp, value}]` daily maximum read from the `max_reading_per_day` view, which was made by hand in the database (see below). ISO instants. With neither given it uses the last 365 days. With one given, the other is that value plus or minus 365 days. Rejects ranges over 5 years. |
 
 All endpoints use `@CrossOrigin`.
 
@@ -50,7 +50,7 @@ All endpoints use `@CrossOrigin`.
 | `station_reading_type` | `id`, `measure`, `parameter`, `qualifier`, `datum_type`, `period`, `unit_name`, `value_type`, `station_id` |
 | `station_reading` | `id`, `station_id` (FK), `station_reading_type_id` (FK), `station_reading` (double), `time_stamp` |
 | `processed_file` | `id`, `file_name` (ingestor bookkeeping; the API ignores it) |
-| `max_reading_per_day` (view) | **Not present.** The Java daily readings endpoint expects `station_id`, `reading_date`, `max_reading`, but the view is defined nowhere in the Java repo and is not in the current database. |
+| `max_reading_per_day` (view) | Read by the Java daily readings endpoint (`station_id`, `reading_date`, `max_reading`). The view was made by hand in the database: no Java code defines it, and it isn't in `db/schema.sql`. The Python API doesn't use it. |
 
 The dump taken on 2026-12-17 (PostgreSQL 18.6) is in `db/schema.sql`. It shows:
 
@@ -69,7 +69,7 @@ The schema has no blocking problems, but these points shape the read queries:
 | No unique constraint on `station.station_reference` or `station_reading_type.measure` | Look up by reference defensively: take the lowest `id`, and log if there is more than one |
 | Missing values stored as sentinels: typical range `-1`, lat/lon `0.0` (all columns NOT NULL) | Map those sentinels to `None` in the read model: `-1` on either bound drops the whole typical range, and `0.0` on either coordinate drops the whole location. The domain uses `TypicalRange | None` and `Location | None` |
 | `station_reading` holds `station_id` and the reading type, and they could disagree | Count a reading only when `station_reading.station_id` and its reading type's `station_id` agree. Filtering on `station_reading.station_id` lets the query use the existing index; a reading whose ids disagree is left out |
-| The `max_reading_per_day` view the Java API uses doesn't exist in the current database, and as designed it took the maximum across every measure at a station, mixing level, flow and different datums | Don't use or recreate the view. Compute the daily maximum **per measure** in the query |
+| The `max_reading_per_day` view the Java API reads was made by hand in the database (no Java code defines it, and it isn't in `db/schema.sql`), and it takes the maximum across every measure at a station, mixing level, flow and different datums | Don't use the view. Compute the daily maximum **per measure** in the query |
 | Only index is on `station_reading.station_id` | The daily query narrows to one station through it. The missing `(station_id, time_stamp)` index (see the README's Performance section) makes it fast for any range; add it by hand or in the Alembic work |
 | Duplicate readings are possible (no unique key on type plus timestamp) | The daily maximum is unaffected. Any raw readings endpoint must tolerate duplicates |
 | `station_reading.time_stamp` and both of its foreign keys are nullable | Skip readings with no timestamp or no reading type |
@@ -178,6 +178,7 @@ Features 1 and 2 can run in parallel. Feature 5 builds on feature 4's shared HTT
 
 ### Feature 5: `daily-readings-api`
 
+- **Status:** done. Requirements, design and tasks in `docs/features/daily-readings-api/`. Dates are `YYYY-MM-DD` UTC days rather than instants, and the default range is 365 days counting both ends (see [ADR 0005](adr/0005-daily-readings-dates.md)).
 - **Size:** S to M
 - **Depends on:** 3 and 4. Feature 4 built the shared pieces: the Problem Details handlers and table in `entrypoints/api/problems.py` (422 with an `errors` member already works for any validation error), `ReadModelUnavailableError` (503, raised by `daily_max_readings` too), the `/api/v1` prefix, the read model dependency, CORS and `cached_json_response` for `ETag`s. Add `MeasureNotFoundError` to `DOMAIN_PROBLEMS` with its own `type` (for example `/problems/measure-not-found`) and route a `ValueError` from bad dates to a 422 before calling the read model. A 422's `errors` keep Pydantic's `msg`, which for a custom validator is `"Value error, <your message>"`, so validator messages must not include the rejected value, or the input is echoed back after all. Declare the route with `methods=["GET", "HEAD"]` and `responses=CACHED_RESPONSES` like the station routes.
 - **Layer:** `entrypoints/api/`
