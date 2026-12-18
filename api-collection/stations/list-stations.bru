@@ -1,0 +1,22 @@
+meta {
+  name: List stations
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{apiUrl}}/stations
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.headers["content-type"]: eq application/json
+  res.headers.etag: isDefined
+  res.body.stations: isArray
+}
+
+docs {
+  Every station, ordered by reference, with its location and a short list of its measures.
+}

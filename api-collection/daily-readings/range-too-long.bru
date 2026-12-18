@@ -1,0 +1,27 @@
+meta {
+  name: Range too long (422)
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{apiUrl}}/stations/{{stationReference}}/readings/daily?start=2000-01-01&end=2026-12-01
+  body: none
+  auth: none
+}
+
+params:query {
+  start: 2000-01-01
+  end: 2026-12-01
+}
+
+assert {
+  res.status: eq 422
+  res.headers["content-type"]: eq application/problem+json
+  res.body.type: eq /problems/validation-error
+  res.body.errors: isArray
+}
+
+docs {
+  A range may cover at most `RIVER_LEVELS_DAILY_READINGS_MAX_DAYS` days (1827, five years, unless configured).
+}

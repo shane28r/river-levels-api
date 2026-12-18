@@ -1,0 +1,22 @@
+meta {
+  name: Daily readings, default range
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{apiUrl}}/stations/{{stationReference}}/readings/daily
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.reference: eq {{stationReference}}
+  res.body.measures: isArray
+}
+
+docs {
+  With no dates, the range is the last 365 days up to today (UTC). The response echoes the
+  `start` and `end` it used.
+}

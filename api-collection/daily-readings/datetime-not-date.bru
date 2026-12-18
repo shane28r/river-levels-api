@@ -1,0 +1,26 @@
+meta {
+  name: Time of day not allowed (422)
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{apiUrl}}/stations/{{stationReference}}/readings/daily?start=2026-12-01T00:00:00
+  body: none
+  auth: none
+}
+
+params:query {
+  start: 2026-12-01T00:00:00
+}
+
+assert {
+  res.status: eq 422
+  res.headers["content-type"]: eq application/problem+json
+  res.body.type: eq /problems/validation-error
+  res.body.errors: isArray
+}
+
+docs {
+  Dates only: a time of day, or a Unix timestamp, is a `422`.
+}

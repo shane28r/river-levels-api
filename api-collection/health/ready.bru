@@ -1,0 +1,21 @@
+meta {
+  name: Ready
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/health/ready
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.status: eq ready
+  res.body.checks.database: eq ok
+}
+
+docs {
+  Readiness: 200 when the API can reach its database, 503 with `not_ready` when it can't.
+}

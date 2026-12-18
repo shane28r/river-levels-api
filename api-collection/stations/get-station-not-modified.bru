@@ -1,0 +1,34 @@
+meta {
+  name: Get station, not modified (304)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{apiUrl}}/stations/{{stationReference}}
+  body: none
+  auth: none
+}
+
+headers {
+  If-None-Match: {{stationEtag}}
+}
+
+assert {
+  res.status: eq 304
+}
+
+tests {
+  test("sends back the same ETag", function () {
+    expect(res.getHeader("etag")).to.equal(bru.getVar("stationEtag"));
+  });
+
+  test("has no body", function () {
+    expect(res.getBody() || "").to.be.empty;
+  });
+}
+
+docs {
+  Sends back the `ETag` from "Get station", so the API answers `304 Not Modified` with no
+  body. Run "Get station" first: it saves the tag in the `stationEtag` variable.
+}

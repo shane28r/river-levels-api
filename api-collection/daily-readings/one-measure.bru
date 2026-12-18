@@ -1,0 +1,27 @@
+meta {
+  name: Daily readings, one measure
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{apiUrl}}/stations/{{stationReference}}/readings/daily?start={{start}}&end={{end}}&measure={{measureId}}
+  body: none
+  auth: none
+}
+
+params:query {
+  start: {{start}}
+  end: {{end}}
+  measure: {{measureId}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.measures: length 1
+  res.body.measures[0].id: eq {{measureId}}
+}
+
+docs {
+  `measure` narrows the response to one of the station's measure ids, matched exactly.
+}

@@ -1,0 +1,17 @@
+meta {
+  name: Unknown station (404)
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{apiUrl}}/stations/NOPE/readings/daily
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 404
+  res.headers["content-type"]: eq application/problem+json
+  res.body.type: eq /problems/station-not-found
+}
