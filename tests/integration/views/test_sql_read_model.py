@@ -112,7 +112,17 @@ def test_lists_one_station_per_reference_in_order(
 ) -> None:
     stations = read_model.list_stations()
 
-    assert [s.reference for s in stations] == ["T1001", "T1002", "T1003", "T1004", "T1006"]
+    assert [s.reference for s in stations] == [
+        "T1001",
+        "T1002",
+        "T1003",
+        "T1004",
+        "T1006",
+        "T1007",
+        "T1008",
+        "T1009",
+        "T1010",
+    ]
     assert [s.label for s in stations if s.reference == "T1004"] == ["Kingsmead (first)"]
     assert view_warnings(caplog) == ["Station reference 'T1004' is shared by 2 rows; using id 4"]
 
@@ -126,6 +136,14 @@ def test_lists_a_station_with_no_measures(read_model: SqlStationReadModel) -> No
 
 def test_the_list_matches_the_hand_written_seed(read_model: SqlStationReadModel) -> None:
     assert read_model.list_stations() == [station.summary() for station in STATIONS]
+
+
+def test_the_searchable_stations_match_the_hand_written_seed(
+    read_model: SqlStationReadModel, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert read_model.list_searchable_stations() == [station.searchable() for station in STATIONS]
+    # The same duplicate reference rule, and the same warning, as the list.
+    assert view_warnings(caplog) == ["Station reference 'T1004' is shared by 2 rows; using id 4"]
 
 
 def test_gets_the_complete_station_field_for_field(read_model: SqlStationReadModel) -> None:
@@ -441,6 +459,19 @@ def test_the_list_is_one_query_however_many_stations(
 
     assert len(after) == len(before) + 20
     assert count_before == count_after == 1
+
+
+def test_the_searchable_stations_are_one_query(
+    engine: Engine, writable_read_model: SqlStationReadModel
+) -> None:
+    counter = _StatementCounter()
+    event.listen(engine, "before_cursor_execute", counter)
+    try:
+        writable_read_model.list_searchable_stations()
+    finally:
+        event.remove(engine, "before_cursor_execute", counter)
+
+    assert len(counter.statements) == 1
 
 
 def test_a_full_connection_pool_is_unavailable_not_a_crash(test_settings: Settings) -> None:

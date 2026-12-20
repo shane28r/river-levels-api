@@ -17,9 +17,16 @@ from river_levels.entrypoints.api.app import create_app
 from river_levels.entrypoints.api.dependencies import (
     get_now,
     get_station_read_model,
+    get_station_search,
     get_today,
 )
-from river_levels.views import StationDetail, StationReadModel, StationSummary
+from river_levels.views import (
+    CachedSearchIndex,
+    SearchableStation,
+    StationDetail,
+    StationReadModel,
+    StationSummary,
+)
 from tests.fakes import FakeStationReadModel
 from tests.integration.views.seed_data import DAILY_MAXIMA, STATIONS
 
@@ -41,6 +48,9 @@ class FailingReadModel(StationReadModel):
     def list_stations(self) -> Sequence[StationSummary]:
         raise self.error
 
+    def list_searchable_stations(self) -> Sequence[SearchableStation]:
+        raise self.error
+
     def get_station(self, reference: str) -> StationDetail:
         raise self.error
 
@@ -56,17 +66,24 @@ class CountingReadModel(StationReadModel):
     def __init__(self, inner: StationReadModel) -> None:
         self.inner = inner
         self.list_calls = 0
+        self.searchable_calls = 0
         self.references: list[str] = []
         self.daily_calls: list[tuple[str, str | None, date, date]] = []
 
     @property
     def calls(self) -> int:
         """Every call made, of any kind."""
-        return self.list_calls + len(self.references) + len(self.daily_calls)
+        return (
+            self.list_calls + self.searchable_calls + len(self.references) + len(self.daily_calls)
+        )
 
     def list_stations(self) -> Sequence[StationSummary]:
         self.list_calls += 1
         return self.inner.list_stations()
+
+    def list_searchable_stations(self) -> Sequence[SearchableStation]:
+        self.searchable_calls += 1
+        return self.inner.list_searchable_stations()
 
     def get_station(self, reference: str) -> StationDetail:
         self.references.append(reference)
@@ -80,8 +97,15 @@ class CountingReadModel(StationReadModel):
 
 
 def use_read_model(app: FastAPI, read_model: StationReadModel) -> None:
-    """Make every route of ``app`` use ``read_model``, with now fixed at ``NOW``."""
+    """Make every route of ``app`` use ``read_model``, with now fixed at ``NOW``.
+
+    The search gets its own cache over ``read_model``, with the app's time to live, as the
+    lifespan would build it.
+    """
+    settings: Settings = app.state.settings
+    search = CachedSearchIndex(read_model, ttl_seconds=settings.search_index_ttl_seconds)
     app.dependency_overrides[get_station_read_model] = lambda: read_model
+    app.dependency_overrides[get_station_search] = lambda: search
     app.dependency_overrides[get_now] = lambda: NOW
     app.dependency_overrides[get_today] = lambda: TODAY
 

@@ -1,0 +1,27 @@
+meta {
+  name: Query too short (422)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{apiUrl}}/search/stations?q=a
+  body: none
+  auth: none
+}
+
+params:query {
+  q: a
+}
+
+assert {
+  res.status: eq 422
+  res.headers["content-type"]: eq application/problem+json
+  res.body.type: eq /problems/validation-error
+  res.body.errors: isArray
+}
+
+docs {
+  `q` must be from 2 to 100 characters after trimming, with a letter or digit and no control
+  characters. `limit` must be a whole number from 1 to 25.
+}

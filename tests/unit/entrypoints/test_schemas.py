@@ -12,8 +12,11 @@ from river_levels.entrypoints.api.schemas import (
     MeasureDailyReadings,
     StationListResponse,
     StationResponse,
+    StationSearchResponse,
+    StationSearchResult,
 )
-from river_levels.views import StationDetail
+from river_levels.entrypoints.api.search_query import SearchQuery
+from river_levels.views import SearchableStation, SearchHit, SearchResult, StationDetail
 from tests.integration.views.seed_data import (
     DAILY_MAXIMA,
     DEC_1,
@@ -24,6 +27,8 @@ from tests.integration.views.seed_data import (
     T1001,
     T1002,
     T1003,
+    T1007,
+    T1008,
 )
 
 
@@ -224,3 +229,86 @@ def test_every_daily_readings_field_is_required() -> None:
 
     missing = {error["loc"][0] for error in excinfo.value.errors()}
     assert missing == {"id", "parameter", "qualifier", "unit", "readings"}
+
+
+# Search
+
+
+def test_a_search_result_maps_field_for_field() -> None:
+    hit = SearchHit(T1007.searchable(), "label")
+
+    assert StationSearchResult.from_hit(hit).model_dump(mode="json") == {
+        "reference": "T1007",
+        "label": "Ross-on-Wye",
+        "town": "Ross-on-Wye",
+        "river_name": "River Wye",
+        "location": {"latitude": 51.91, "longitude": -2.59},
+        "measures": [
+            {"id": "T1007-level-stage-i-15_min-mASD", "parameter": "level", "qualifier": "Stage"}
+        ],
+        "matched_on": "label",
+    }
+
+
+def test_a_search_result_keeps_its_nulls_as_keys() -> None:
+    hit = SearchHit(SearchableStation(reference="B1", label="Bare"), "reference")
+
+    assert StationSearchResult.from_hit(hit).model_dump(mode="json") == {
+        "reference": "B1",
+        "label": "Bare",
+        "town": None,
+        "river_name": None,
+        "location": None,
+        "measures": [],
+        "matched_on": "reference",
+    }
+
+
+def test_a_search_response_echoes_the_query_and_limit() -> None:
+    query = SearchQuery(text="St Mary", terms=("st", "mary"), limit=5)
+    result = SearchResult(total=7, hits=(SearchHit(T1008.searchable(), "label"),))
+
+    response = StationSearchResponse.from_result(query, result).model_dump(mode="json")
+
+    assert {key: response[key] for key in ("query", "limit", "total")} == {
+        "query": "St Mary",
+        "limit": 5,
+        "total": 7,
+    }
+    assert [entry["reference"] for entry in response["results"]] == ["T1008"]
+    assert response["results"][0]["town"] is None
+
+
+def test_a_search_response_with_no_results() -> None:
+    query = SearchQuery(text="zebra", terms=("zebra",), limit=10)
+
+    response = StationSearchResponse.from_result(query, SearchResult(total=0, hits=()))
+
+    assert response.model_dump() == {"query": "zebra", "limit": 10, "total": 0, "results": []}
+
+
+def test_a_search_result_rejects_extra_fields_and_unknown_matched_on() -> None:
+    fields: dict[str, object] = {
+        "reference": "B1",
+        "label": "Bare",
+        "town": None,
+        "river_name": None,
+        "location": None,
+        "measures": [],
+        "matched_on": "label",
+    }
+    with pytest.raises(ValidationError, match="extra"):
+        StationSearchResult.model_validate({**fields, "ea_area": "Thames"})
+    with pytest.raises(ValidationError, match="matched_on"):
+        StationSearchResult.model_validate({**fields, "matched_on": "measure"})
+    with pytest.raises(ValidationError, match="town"):
+        StationSearchResult.model_validate({k: v for k, v in fields.items() if k != "town"})
+
+
+def test_a_search_response_cannot_be_changed() -> None:
+    response = StationSearchResponse.from_result(
+        SearchQuery(text="wye", terms=("wye",), limit=10), SearchResult(total=0, hits=())
+    )
+
+    with pytest.raises(ValidationError, match="frozen"):
+        response.total = 3  # type: ignore[misc]

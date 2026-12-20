@@ -48,6 +48,7 @@ def unreachable_read_model(settings: Settings) -> Iterator[SqlStationReadModel]:
 
 _CALLS: dict[str, Callable[[SqlStationReadModel], object]] = {
     "list_stations": lambda read_model: read_model.list_stations(),
+    "list_searchable_stations": lambda read_model: read_model.list_searchable_stations(),
     "get_station": lambda read_model: read_model.get_station("T1001"),
     "daily_max_readings": lambda read_model: read_model.daily_max_readings(
         "T1001", None, date(2026, 12, 1), date(2026, 12, 2)

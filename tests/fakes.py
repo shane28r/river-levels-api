@@ -5,7 +5,12 @@ from datetime import date
 
 from river_levels.domain.exceptions import MeasureNotFoundError, StationNotFoundError
 from river_levels.domain.model import DailyReading
-from river_levels.views import StationDetail, StationReadModel, StationSummary
+from river_levels.views import (
+    SearchableStation,
+    StationDetail,
+    StationReadModel,
+    StationSummary,
+)
 from river_levels.views.port import check_date_range
 
 
@@ -41,6 +46,9 @@ class FakeStationReadModel(StationReadModel):
 
     def list_stations(self) -> list[StationSummary]:
         return [self._stations[reference].summary() for reference in sorted(self._stations)]
+
+    def list_searchable_stations(self) -> list[SearchableStation]:
+        return [self._stations[reference].searchable() for reference in sorted(self._stations)]
 
     def get_station(self, reference: str) -> StationDetail:
         try:

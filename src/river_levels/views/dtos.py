@@ -65,6 +65,32 @@ class StationSummary:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class SearchableStation:
+    """What the station search looks at and returns for one station.
+
+    The names it matches on (label, town, river and reference), plus what a result row shows:
+    the location and a short list of the measures.
+    """
+
+    reference: str
+    label: str
+    town: str | None = None
+    river_name: str | None = None
+    location: Location | None = None
+    measures: tuple[MeasureSummary, ...] = ()
+
+    def __post_init__(self) -> None:
+        require_text("SearchableStation.reference", self.reference)
+        require_text("SearchableStation.label", self.label)
+        require_optional_text("SearchableStation.town", self.town)
+        require_optional_text("SearchableStation.river_name", self.river_name)
+        object.__setattr__(self, "measures", tuple(self.measures))
+        _unique_measure_ids(
+            "SearchableStation", self.reference, [measure.id for measure in self.measures]
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class StationDetail:
     """Everything the database holds about one station, with all of its measures."""
 
@@ -95,6 +121,17 @@ class StationDetail:
         return StationSummary(
             reference=self.reference,
             label=self.label,
+            location=self.location,
+            measures=tuple(MeasureSummary.from_measure(measure) for measure in self.measures),
+        )
+
+    def searchable(self) -> SearchableStation:
+        """What the search needs from this station, with the measures in the same order."""
+        return SearchableStation(
+            reference=self.reference,
+            label=self.label,
+            town=self.town,
+            river_name=self.river_name,
             location=self.location,
             measures=tuple(MeasureSummary.from_measure(measure) for measure in self.measures),
         )

@@ -17,7 +17,7 @@ ISOLATION_PROBE_ID = 9001
 
 @pytest.mark.parametrize(
     ("table", "rows"),
-    [("station", 6), ("station_reading_type", 6), ("station_reading", 10), ("processed_file", 0)],
+    [("station", 10), ("station_reading_type", 10), ("station_reading", 10), ("processed_file", 0)],
 )
 def test_schema_and_seed_are_loaded(connection: Connection, table: str, rows: int) -> None:
     count = connection.execute(text(f"SELECT count(*) FROM public.{table}")).scalar_one()  # noqa: S608

@@ -7,6 +7,7 @@ A [Bruno](https://www.usebruno.com/) collection for trying the API by hand and c
 | `health/` | `GET /health` and `GET /health/ready` |
 | `stations/` | List stations, get one station, a `304` with `If-None-Match`, and an unknown station (`404`) |
 | `daily-readings/` | Default range, a date range, one measure, a `304`, unknown station and measure (`404`), and `422`s for a wrong date format, a time of day, an impossible date, start after end, a range that is too long, and an unknown parameter |
+| `search/` | A station search, a search with no results, and a query that is too short (`422`) |
 
 Every request has assertions on the status and the key parts of the body, so a run doubles as a smoke test.
 

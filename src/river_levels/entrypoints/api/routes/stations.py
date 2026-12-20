@@ -16,14 +16,12 @@ from river_levels.entrypoints.api.date_range import seconds_until_next_utc_day
 from river_levels.entrypoints.api.dependencies import NowDep, SettingsDep, StationReadModelDep
 from river_levels.entrypoints.api.problems import COMMON_PROBLEM_RESPONSES, problem_response_doc
 from river_levels.entrypoints.api.readings_query import DailyReadingsQueryDep
+from river_levels.entrypoints.api.routes import READ_METHODS
 from river_levels.entrypoints.api.schemas import (
     DailyReadingsResponse,
     StationListResponse,
     StationResponse,
 )
-
-# HEAD answers like GET without the body. The OpenAPI document only lists GET.
-READ_METHODS = ["GET", "HEAD"]
 
 router = APIRouter(prefix="/stations", tags=["stations"], responses=COMMON_PROBLEM_RESPONSES)
 

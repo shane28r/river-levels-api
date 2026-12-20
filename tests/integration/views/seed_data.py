@@ -88,7 +88,62 @@ T1006 = StationDetail(
     typical_range=TypicalRange(low=0.05, high=0.75),
 )
 
-STATIONS = (T1001, T1002, T1003, T1004, T1006)
+# Station search cases (stations 7 to 10).
+T1007 = StationDetail(
+    reference="T1007",
+    label="Ross-on-Wye",
+    town="Ross-on-Wye",
+    river_name="River Wye",
+    ea_area="West Midlands",
+    ea_region="Midlands",
+    location=Location(latitude=51.91, longitude=-2.59),
+    typical_range=TypicalRange(low=0.40, high=3.10),
+    measures=(_level("T1007-level-stage-i-15_min-mASD"),),
+)
+T1008 = StationDetail(
+    reference="T1008",
+    label="St Mary's Bridge",
+    town=None,
+    river_name=None,
+    ea_area="Thames",
+    ea_region="South East",
+    location=Location(latitude=51.75, longitude=-1.26),
+    typical_range=None,
+    measures=(
+        Measure(
+            id="T1008-rainfall-tipping_bucket_raingauge-t-15_min-mm",
+            parameter="rainfall",
+            qualifier="Tipping Bucket Raingauge",
+            period_seconds=900,
+            unit="mm",
+            value_type="total",
+        ),
+    ),
+)
+T1009 = StationDetail(
+    reference="T1009",
+    label="Wyebridge",
+    town="Hay",
+    river_name="River Wye",
+    ea_area="West Midlands",
+    ea_region="Midlands",
+    location=Location(latitude=52.07, longitude=-3.13),
+    typical_range=TypicalRange(low=0.25, high=2.40),
+    measures=(_level("T1009-level-stage-i-15_min-mASD"),),
+)
+T1010 = StationDetail(
+    reference="T1010",
+    label="Kingston",
+    town="Kingston upon Thames",
+    river_name="River Thames",
+    ea_area="Thames",
+    ea_region="South East",
+    location=Location(latitude=51.41, longitude=-0.31),
+    typical_range=TypicalRange(low=0.50, high=4.20),
+    measures=(_level("T1010-level-stage-i-15_min-mASD"),),
+)
+
+STATIONS = (T1001, T1002, T1003, T1004, T1006, T1007, T1008, T1009, T1010)
 
 # Daily maxima as the database should compute them.
 DAILY_MAXIMA = (

@@ -49,6 +49,7 @@ Settings are read from environment variables prefixed with `RIVER_LEVELS_`, or f
 | `RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS` | `5` | How long a connection attempt waits before giving up |
 | `RIVER_LEVELS_CACHE_MAX_AGE_SECONDS` | `300` | `Cache-Control: max-age` on read endpoints; clients revalidate with the `ETag` after it |
 | `RIVER_LEVELS_DAILY_READINGS_MAX_DAYS` | `1827` | The longest range, in days counting both ends, that one daily readings request may ask for. At least `365`, so the default range always fits |
+| `RIVER_LEVELS_SEARCH_INDEX_TTL_SECONDS` | `300` | How long the station search uses its in-memory index before reloading it from the database. `0` reloads on every search |
 | `RIVER_LEVELS_TEST_DATABASE_URL` | none | Integration tests only: the server where they create their throwaway database |
 
 ## Database
@@ -67,7 +68,7 @@ The API starts even when the database is down. `GET /health` reports that the pr
 
 ## Read model
 
-Reads go through `river_levels.views`, not through repositories or the domain `Station` entity. `StationReadModel` is the port with three queries: `list_stations()`, `get_station(reference)` and `daily_max_readings(reference, measure_id, start, end)`. They return immutable DTOs (`StationSummary`, `StationDetail`) built from the domain value objects, and domain `DailyReading`s. `SqlStationReadModel` runs them as plain SQL through the read-only session factory, and `tests.fakes.FakeStationReadModel` stands in for it in tests that don't need PostgreSQL. See [ADR 0003](docs/adr/0003-read-model-dtos.md).
+Reads go through `river_levels.views`, not through repositories or the domain `Station` entity. `StationReadModel` is the port with four queries: `list_stations()`, `list_searchable_stations()`, `get_station(reference)` and `daily_max_readings(reference, measure_id, start, end)`. They return immutable DTOs (`StationSummary`, `SearchableStation`, `StationDetail`) built from the domain value objects, and domain `DailyReading`s. `SqlStationReadModel` runs them as plain SQL through the read-only session factory, and `tests.fakes.FakeStationReadModel` stands in for it in tests that don't need PostgreSQL. See [ADR 0003](docs/adr/0003-read-model-dtos.md).
 
 The queries work around the schema as it is: sentinels become `None`, a duplicated reference resolves to the station with the lowest `id`, the daily maximum is computed per measure on UTC days, and a reading counts only when its own `station_id` and its reading type's agree. Bad rows are logged as warnings on the `river_levels.views` logger and skipped, so one bad row never fails a query.
 
@@ -98,6 +99,7 @@ Endpoints live under `/api/v1`. The interactive docs at `/docs` show every schem
 | `GET /api/v1/stations` | Every station, ordered by reference, with its location and a short list of its measures |
 | `GET /api/v1/stations/{reference}` | One station in full: details, typical range and every measure. The reference is matched exactly, including case |
 | `GET /api/v1/stations/{reference}/readings/daily` | The highest value of each of the station's measures on each UTC day in a range, grouped by measure |
+| `GET /api/v1/search/stations?q=<text>` | Stations matching a few typed characters of their name, river, town or reference, best match first, for an autocomplete box |
 
 ```bash
 curl -s http://localhost:8000/api/v1/stations
@@ -204,11 +206,72 @@ curl -s "http://localhost:8000/api/v1/stations/T1001/readings/daily?start=2026-1
 
 Every measure of the station is listed, in the station's order, each with its own unit, so level and flow never mix. A measure with no readings in the range has an empty `readings` list, and days with no readings are left out.
 
+### Station search
+
+`GET /api/v1/search/stations` takes two query parameters:
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Required. Part of a station's name, river or town, or the start of its reference. 2 to 100 characters after trimming, with at least one letter or digit and no control characters |
+| `limit` | Optional. The most results to return, a whole number from 1 to 25. Defaults to 10 |
+
+```bash
+curl -s "http://localhost:8000/api/v1/search/stations?q=wye&limit=2"
+```
+
+```json
+{
+  "query": "wye",
+  "limit": 2,
+  "total": 2,
+  "results": [
+    {
+      "reference": "T1009",
+      "label": "Wyebridge",
+      "town": "Hay",
+      "river_name": "River Wye",
+      "location": {"latitude": 52.07, "longitude": -3.13},
+      "measures": [
+        {"id": "T1009-level-stage-i-15_min-mASD", "parameter": "level", "qualifier": "Stage"}
+      ],
+      "matched_on": "label"
+    },
+    {
+      "reference": "T1007",
+      "label": "Ross-on-Wye",
+      "town": "Ross-on-Wye",
+      "river_name": "River Wye",
+      "location": {"latitude": 51.91, "longitude": -2.59},
+      "measures": [
+        {"id": "T1007-level-stage-i-15_min-mASD", "parameter": "level", "qualifier": "Stage"}
+      ],
+      "matched_on": "label"
+    }
+  ]
+}
+```
+
+`query` is the text searched for, trimmed with runs of spaces collapsed, so a client can drop a response to an older query. `total` counts every match before `limit`, so a client can show "8 of 42". `matched_on` names the field the best match was in: `reference`, `label`, `town` or `river_name`. No match is a `200` with an empty `results` list.
+
+**Matching.** Case is ignored. Names are split into words at anything that isn't a letter or digit, so `Ross-on-Wye` is `ross on wye` and `St Mary's Bridge` is `st mary s bridge`; `q` is split the same way. Each word of `q` must start a word of the label, town or river name, or start the reference: `upon` finds Kingston upon Thames, `ton` doesn't find Kingston, and `wye ross` finds only the station at Ross-on-Wye on the River Wye. Every character is literal; there are no wildcards. Area, region and measures aren't searched.
+
+**Ranking**, best first: the reference equals `q`; the label starts with `q`; every word of `q` starts a word of the label; every word starts a word of the town, or of the river name; the reference starts with `q`; any other match. Ties are ordered by label ignoring case, then by reference.
+
+**Caching.** Searches don't query the database. Each API process keeps an in-memory index of every station's searchable fields, loaded on the first search and reloaded once it is older than `RIVER_LEVELS_SEARCH_INDEX_TTL_SECONDS` (300). While one request reloads it, the others use the previous copy. If a reload can't reach the database, the previous copy keeps being served, a warning is logged, and the next attempt waits 30 seconds; with no copy yet, the search is a `503`. A new station can therefore take up to the time to live, plus the client's `max-age`, to appear: ten minutes with the defaults. See [ADR 0006](docs/adr/0006-search-in-memory-index.md).
+
+**Speed.** `scripts/search_benchmark.py` times the index build and the search. With `--live` it loads the stations from `RIVER_LEVELS_DATABASE_URL`:
+
+```bash
+uv run python scripts/search_benchmark.py --live
+```
+
+Against the full station set: index build _to be measured_, search p95 _to be measured_ (target: under 20 ms).
+
 ### HTTP behaviour
 
 Every `/api/v1` endpoint also answers `HEAD`, with the same status and headers as `GET` and no body.
 
-Every `/api/v1` endpoint sends a strong `ETag` and `Cache-Control: public, max-age=300`. A daily readings request with no dates covers the 365 days up to today, so its `max-age` is cut short at midnight UTC, when that range moves on. Send the tag back in `If-None-Match` to get `304 Not Modified` with no body when nothing has changed. The data is read fresh on every request; nothing is cached in the process.
+Every `/api/v1` endpoint sends a strong `ETag` and `Cache-Control: public, max-age=300`. A daily readings request with no dates covers the 365 days up to today, so its `max-age` is cut short at midnight UTC, when that range moves on. Send the tag back in `If-None-Match` to get `304 Not Modified` with no body when nothing has changed. The station and daily readings endpoints read the database on every request; only the station search keeps data in the process (see [Station search](#station-search)).
 
 ### Errors
 
@@ -233,7 +296,7 @@ curl -s http://localhost:8000/api/v1/stations/NOPE
 | 404 | `/problems/station-not-found` | No station has the reference |
 | 404 | `/problems/measure-not-found` | The station has no measure with the `measure` id |
 | 404, 405 | `about:blank` | No such path (including a trailing slash, which is not redirected), or a method other than `GET` or `HEAD` |
-| 422 | `/problems/validation-error` | A parameter is invalid, repeated or unknown, or the date range is reversed or too long; the `errors` member lists each problem |
+| 422 | `/problems/validation-error` | A parameter is invalid, repeated or unknown, the date range is reversed or too long, or a search `q` or `limit` is out of bounds; the `errors` member lists each problem |
 | 503 | `/problems/service-unavailable` | The database can't be reached; retry after the `Retry-After` seconds |
 | 500 | `about:blank` | Anything unexpected; the details are logged on the server, never sent |
 
@@ -293,7 +356,7 @@ src/river_levels/
 └── config.py        # settings
 ```
 
-Dependencies point inward: `entrypoints` → `service_layer` / `adapters` / `views` → `domain`. import-linter enforces this in CI. It also keeps the read model's DTOs, port and row mapping free of SQLAlchemy, FastAPI and Pydantic, and lets entrypoints reach the database only through `adapters` or `views`.
+Dependencies point inward: `entrypoints` → `service_layer` / `adapters` / `views` → `domain`. import-linter enforces this in CI. It also keeps the read model's DTOs, port, row mapping and station search free of SQLAlchemy, FastAPI and Pydantic, and lets entrypoints reach the database only through `adapters` or `views`.
 
 ## Roadmap
 
@@ -301,7 +364,7 @@ Dependencies point inward: `entrypoints` → `service_layer` / `adapters` / `vie
 - [x] Phase 1a: domain model (decisions recorded in [docs/adr/](docs/adr/))
 - [ ] Phase 1b: persistence (database connection, test setup and the station read model done)
 - [ ] Phase 2: ingestion from the Environment Agency
-- [ ] Phase 3: read API for the frontend (station and daily readings endpoints done)
+- [ ] Phase 3: read API for the frontend (station, daily readings and station search endpoints done)
 - [ ] Phase 4: events and alerts
 - [ ] Phase 5: hardening
 

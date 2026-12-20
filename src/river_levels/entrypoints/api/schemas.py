@@ -14,7 +14,15 @@ from pydantic import BaseModel, ConfigDict
 from pydantic.config import JsonDict
 
 from river_levels.domain.model import DailyReading, Location, Measure, TypicalRange
-from river_levels.views import MeasureSummary, StationDetail, StationSummary
+from river_levels.entrypoints.api.search_query import SearchQuery
+from river_levels.views import (
+    MatchedOn,
+    MeasureSummary,
+    SearchHit,
+    SearchResult,
+    StationDetail,
+    StationSummary,
+)
 
 
 class HealthResponse(BaseModel):
@@ -311,6 +319,97 @@ class DailyReadingsResponse(ApiSchema):
                 for measure in station.measures
                 if measure_id is None or measure.id == measure_id
             ),
+        )
+
+
+# Example values, from seed stations T1009 and T1007, shown in the OpenAPI document.
+_SEARCH_RESULT_EXAMPLE: JsonDict = {
+    "reference": "T1009",
+    "label": "Wyebridge",
+    "town": "Hay",
+    "river_name": "River Wye",
+    "location": {"latitude": 52.07, "longitude": -3.13},
+    "measures": [
+        {"id": "T1009-level-stage-i-15_min-mASD", "parameter": "level", "qualifier": "Stage"}
+    ],
+    "matched_on": "label",
+}
+_SEARCH_EXAMPLE: JsonDict = {
+    "query": "wye",
+    "limit": 2,
+    "total": 2,
+    "results": [
+        _SEARCH_RESULT_EXAMPLE,
+        {
+            "reference": "T1007",
+            "label": "Ross-on-Wye",
+            "town": "Ross-on-Wye",
+            "river_name": "River Wye",
+            "location": {"latitude": 51.91, "longitude": -2.59},
+            "measures": [
+                {
+                    "id": "T1007-level-stage-i-15_min-mASD",
+                    "parameter": "level",
+                    "qualifier": "Stage",
+                }
+            ],
+            "matched_on": "label",
+        },
+    ],
+}
+
+
+class StationSearchResult(ApiSchema):
+    """One matching station: what a result row shows, and the field the best match was in.
+
+    ``location`` and ``measures`` have the station list's shapes.
+    """
+
+    model_config = ConfigDict(json_schema_extra={"examples": [_SEARCH_RESULT_EXAMPLE]})
+
+    reference: str
+    label: str
+    town: str | None
+    river_name: str | None
+    location: LocationSchema | None
+    measures: list[MeasureSummarySchema]
+    matched_on: MatchedOn
+
+    @classmethod
+    def from_hit(cls, hit: SearchHit) -> "StationSearchResult":
+        station = hit.station
+        return cls(
+            reference=station.reference,
+            label=station.label,
+            town=station.town,
+            river_name=station.river_name,
+            location=_location(station.location),
+            measures=[MeasureSummarySchema.from_dto(measure) for measure in station.measures],
+            matched_on=hit.matched_on,
+        )
+
+
+class StationSearchResponse(ApiSchema):
+    """The best matches for ``query``, best first, at most ``limit`` of them.
+
+    ``query`` is the normalised text searched for and ``limit`` the limit used, so a client can
+    drop a response to an older query. ``total`` counts every match, before the limit.
+    """
+
+    model_config = ConfigDict(json_schema_extra={"examples": [_SEARCH_EXAMPLE]})
+
+    query: str
+    limit: int
+    total: int
+    results: list[StationSearchResult]
+
+    @classmethod
+    def from_result(cls, query: SearchQuery, result: SearchResult) -> "StationSearchResponse":
+        return cls(
+            query=query.text,
+            limit=query.limit,
+            total=result.total,
+            results=[StationSearchResult.from_hit(hit) for hit in result.hits],
         )
 
 

@@ -9,6 +9,11 @@
 --   Station 3 (T1003)    latitude and longitude stored as 0.0 sentinels   (sentinels)
 --   Stations 4, 5 (T1004) two stations share one reference; lowest id wins (no unique reference)
 --   Station 6 (T1006)    no measures at all                               (left join in the list)
+--   Stations 7-10        station search cases (docs/features/station-search/design.md):
+--     T1007 Ross-on-Wye       hyphenated label and town on the River Wye; "wye ross"
+--     T1008 St Mary's Bridge  apostrophe; rain gauge with no town or river
+--     T1009 Wyebridge         label starts with "wye"; ranks above Ross-on-Wye for "wye"
+--     T1010 Kingston          "upon" matches its town, Kingston upon Thames; "ton" matches nothing
 --   Readings 1001-1003   three level readings on 1 Dec, the last at 23:45; daily max 0.90
 --   Reading 1004         00:15 on 2 Dec, just after UTC midnight; belongs to 2 Dec
 --   Reading 1005         exact duplicate of 1004                          (duplicate readings)
@@ -46,7 +51,17 @@ INSERT INTO public.station (
      52.21, 0.13, 0.30, 2.00),
     -- Left join: this station has no measures, but must still be listed.
     (6, 'T1006', 'Quiet Pool', 'Stillwater', 'River Still', 'Midlands', 'Central',
-     52.48, -1.90, 0.05, 0.75);
+     52.48, -1.90, 0.05, 0.75),
+    -- Station search: punctuation in names, shared words across label, town and river.
+    (7, 'T1007', 'Ross-on-Wye', 'Ross-on-Wye', 'River Wye', 'West Midlands', 'Midlands',
+     51.91, -2.59, 0.40, 3.10),
+    -- A rain gauge: no town, no river, and no typical range (-1 sentinels).
+    (8, 'T1008', 'St Mary''s Bridge', NULL, NULL, 'Thames', 'South East',
+     51.75, -1.26, -1, -1),
+    (9, 'T1009', 'Wyebridge', 'Hay', 'River Wye', 'West Midlands', 'Midlands',
+     52.07, -3.13, 0.25, 2.40),
+    (10, 'T1010', 'Kingston', 'Kingston upon Thames', 'River Thames', 'Thames', 'South East',
+     51.41, -0.31, 0.50, 4.20);
 
 INSERT INTO public.station_reading_type (
     id, station_id, measure, parameter, qualifier, datum_type, period, unit_name, value_type
@@ -61,6 +76,14 @@ INSERT INTO public.station_reading_type (
     (401, 4, 'T1004-level-stage-i-15_min-mASD', 'level', 'Stage', 'mASD', 900, 'mASD',
      'instantaneous'),
     (501, 5, 'T1004-level-stage-i-15_min-mASD-b', 'level', 'Stage', 'mASD', 900, 'mASD',
+     'instantaneous'),
+    (701, 7, 'T1007-level-stage-i-15_min-mASD', 'level', 'Stage', 'mASD', 900, 'mASD',
+     'instantaneous'),
+    (801, 8, 'T1008-rainfall-tipping_bucket_raingauge-t-15_min-mm', 'rainfall',
+     'Tipping Bucket Raingauge', NULL, 900, 'mm', 'total'),
+    (901, 9, 'T1009-level-stage-i-15_min-mASD', 'level', 'Stage', 'mASD', 900, 'mASD',
+     'instantaneous'),
+    (1001, 10, 'T1010-level-stage-i-15_min-mASD', 'level', 'Stage', 'mASD', 900, 'mASD',
      'instantaneous');
 
 INSERT INTO public.station_reading (
@@ -85,5 +108,5 @@ INSERT INTO public.station_reading (
     (1010, 1, NULL, '2026-12-01 12:00:00+00', 6.00);
 
 SELECT setval('public.station_seq', 100);
-SELECT setval('public.station_reading_type_seq', 1000);
+SELECT setval('public.station_reading_type_seq', 2000);
 SELECT setval('public.station_reading_seq', 2000);

@@ -1,0 +1,25 @@
+meta {
+  name: Search with no results
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{apiUrl}}/search/stations?q=zzzz
+  body: none
+  auth: none
+}
+
+params:query {
+  q: zzzz
+}
+
+assert {
+  res.status: eq 200
+  res.body.total: eq 0
+  res.body.results: isEmpty
+}
+
+docs {
+  No match is a `200` with an empty list, not a `404`.
+}

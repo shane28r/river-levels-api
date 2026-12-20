@@ -14,6 +14,7 @@ ENV_VARS = (
     "RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS",
     "RIVER_LEVELS_CACHE_MAX_AGE_SECONDS",
     "RIVER_LEVELS_DAILY_READINGS_MAX_DAYS",
+    "RIVER_LEVELS_SEARCH_INDEX_TTL_SECONDS",
 )
 
 
@@ -36,6 +37,7 @@ def test_defaults_apply_when_no_environment_is_set() -> None:
     assert settings.database_connect_timeout_seconds == 5
     assert settings.cache_max_age_seconds == 300
     assert settings.daily_readings_max_days == 1827
+    assert settings.search_index_ttl_seconds == 300
 
 
 def test_environment_variables_override_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -154,4 +156,20 @@ def test_daily_readings_max_days_must_fit_the_default_range(
     monkeypatch.setenv("RIVER_LEVELS_DAILY_READINGS_MAX_DAYS", days)
 
     with pytest.raises(ValidationError, match="daily_readings_max_days"):
+        Settings()
+
+
+@pytest.mark.parametrize("seconds", ["0", "60", "3600"])
+def test_search_index_ttl_is_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, seconds: str
+) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_SEARCH_INDEX_TTL_SECONDS", seconds)
+
+    assert Settings().search_index_ttl_seconds == int(seconds)
+
+
+def test_search_index_ttl_must_not_be_negative(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_SEARCH_INDEX_TTL_SECONDS", "-1")
+
+    with pytest.raises(ValidationError, match="search_index_ttl_seconds"):
         Settings()
