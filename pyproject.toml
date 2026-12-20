@@ -114,11 +114,13 @@ forbidden_modules = ["sqlalchemy", "psycopg"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Read model DTOs, port and mapping are framework-free"
+name = "Read model DTOs, port, mapping and search are framework-free"
 type = "forbidden"
 source_modules = [
     "river_levels.views.dtos",
     "river_levels.views.port",
     "river_levels.views.mapping",
+    "river_levels.views.search",
+    "river_levels.views.search_cache",
 ]
 forbidden_modules = ["sqlalchemy", "psycopg", "fastapi", "pydantic", "river_levels.config"]

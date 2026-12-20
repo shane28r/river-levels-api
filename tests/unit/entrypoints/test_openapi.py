@@ -143,3 +143,53 @@ def test_the_daily_readings_example_uses_the_seed_data(openapi: dict[str, Any]) 
 
     assert example["reference"] == "T1001"
     assert [measure["id"] for measure in example["measures"]] == [FLOW_102, LEVEL_101]
+
+
+# Search
+
+SEARCH = "/api/v1/search/stations"
+
+
+def test_the_search_path_is_documented(openapi: dict[str, Any]) -> None:
+    operations = openapi["paths"][SEARCH]
+    responses = operations["get"]["responses"]
+
+    assert list(operations) == ["get"]  # no HEAD
+    assert operations["get"]["tags"] == ["search"]
+    assert set(responses) == {"200", "304", "422", "500", "503"}
+    assert responses["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/StationSearchResponse"
+    }
+    assert set(responses["200"]["headers"]) == {"ETag", "Cache-Control"}
+    assert "content" not in responses["304"]
+    for code in ("422", "500", "503"):
+        assert responses[code]["content"] == {"application/problem+json": {"schema": PROBLEM_REF}}
+
+
+def test_the_search_query_parameters_are_documented(openapi: dict[str, Any]) -> None:
+    parameters = {
+        parameter["name"]: parameter
+        for parameter in openapi["paths"][SEARCH]["get"]["parameters"]
+        if parameter["in"] == "query"
+    }
+
+    assert set(parameters) == {"q", "limit"}
+    assert parameters["q"]["required"] is True
+    assert parameters["q"]["schema"]["minLength"] == 2
+    assert parameters["q"]["schema"]["maxLength"] == 100
+    assert "control characters" in parameters["q"]["description"]
+    assert parameters["limit"]["required"] is False
+    assert parameters["limit"]["schema"] == {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 25,
+        "title": "Limit",
+    }
+    assert "Defaults to 10" in parameters["limit"]["description"]
+
+
+def test_the_search_example_uses_the_seed_data(openapi: dict[str, Any]) -> None:
+    example = openapi["components"]["schemas"]["StationSearchResponse"]["examples"][0]
+
+    assert example["total"] == 2
+    assert [result["reference"] for result in example["results"]] == ["T1009", "T1007"]

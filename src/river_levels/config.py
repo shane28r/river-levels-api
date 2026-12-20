@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # The longest range, in days counting both ends, one daily readings request may ask for.
     # At least 365, so the default range (the last 365 days) always fits.
     daily_readings_max_days: int = Field(default=1827, ge=365)
+    # How long a loaded search index is used before the next search reloads it.
+    # 0 reloads on every search, which turns the cache off.
+    search_index_ttl_seconds: int = Field(default=300, ge=0)
 
     @field_validator("database_url", mode="after")
     @classmethod

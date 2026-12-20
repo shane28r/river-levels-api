@@ -46,6 +46,14 @@ def test_lists_summaries_ordered_by_reference(fake: FakeStationReadModel) -> Non
     assert fake.list_stations() == [STATION_A.summary(), STATION_B.summary()]
 
 
+def test_lists_searchable_stations_ordered_by_reference(fake: FakeStationReadModel) -> None:
+    assert fake.list_searchable_stations() == [STATION_A.searchable(), STATION_B.searchable()]
+
+
+def test_an_empty_fake_has_nothing_to_search() -> None:
+    assert FakeStationReadModel().list_searchable_stations() == []
+
+
 def test_gets_a_station_by_reference(fake: FakeStationReadModel) -> None:
     assert fake.get_station("B") is STATION_B
 

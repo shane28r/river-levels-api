@@ -1,6 +1,7 @@
 """The PostgreSQL read model: plain SQL over the Java ingestor's tables.
 
-Two statements: one for stations (the list and the lookup share it) and one for daily maxima.
+Two statements: one for stations (the list, the search index and the lookup share it) and one
+for daily maxima.
 The rules for what each row means live in `river_levels.views.mapping`.
 """
 
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from river_levels.domain.exceptions import MeasureNotFoundError, StationNotFoundError
 from river_levels.domain.model import DailyReading
-from river_levels.views.dtos import StationDetail, StationSummary
+from river_levels.views.dtos import SearchableStation, StationDetail, StationSummary
 from river_levels.views.mapping import MappedStation, MeasureRow, StationRow, map_station_rows
 from river_levels.views.port import (
     ReadModelUnavailableError,
@@ -88,6 +89,12 @@ class SqlStationReadModel(StationReadModel):
         with self._availability.translate(), self._session_factory() as session:
             mapped = _stations(session, None)
         return [station.detail.summary() for station in mapped]
+
+    def list_searchable_stations(self) -> list[SearchableStation]:
+        # The list's statement already selects town and river; the list just doesn't show them.
+        with self._availability.translate(), self._session_factory() as session:
+            mapped = _stations(session, None)
+        return [station.detail.searchable() for station in mapped]
 
     def get_station(self, reference: str) -> StationDetail:
         with self._availability.translate(), self._session_factory() as session:

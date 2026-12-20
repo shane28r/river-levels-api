@@ -23,6 +23,10 @@ def test_lists_every_station_in_reference_order(api_client: TestClient) -> None:
         "T1003",
         "T1004",
         "T1006",
+        "T1007",
+        "T1008",
+        "T1009",
+        "T1010",
     ]
 
 

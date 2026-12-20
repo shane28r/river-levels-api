@@ -1,6 +1,7 @@
 """The fake read model and the PostgreSQL one give the same answers on the seeded cases.
 
-Features 4 and 5 test their endpoints against the fake, so it must behave like the real thing.
+Features 4 and 5, and the station search, test their endpoints against the fake, so it must
+behave like the real thing.
 """
 
 from datetime import date
@@ -42,6 +43,14 @@ def sql(read_only_session_factory: sessionmaker[Session]) -> SqlStationReadModel
 
 def test_the_lists_agree(fake: FakeStationReadModel, sql: SqlStationReadModel) -> None:
     assert list(fake.list_stations()) == list(sql.list_stations())
+
+
+def test_the_searchable_stations_agree(
+    fake: FakeStationReadModel, sql: SqlStationReadModel
+) -> None:
+    # Includes the duplicate reference (T1004, lowest id), no measures (T1006) and no town or
+    # river (T1008).
+    assert list(fake.list_searchable_stations()) == list(sql.list_searchable_stations())
 
 
 @pytest.mark.parametrize("reference", [station.reference for station in STATIONS])

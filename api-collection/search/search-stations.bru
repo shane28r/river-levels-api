@@ -1,0 +1,32 @@
+meta {
+  name: Search stations
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{apiUrl}}/search/stations?q=wye&limit=5
+  body: none
+  auth: none
+}
+
+params:query {
+  q: wye
+  limit: 5
+}
+
+assert {
+  res.status: eq 200
+  res.headers["content-type"]: eq application/json
+  res.headers.etag: isDefined
+  res.body.query: eq wye
+  res.body.limit: eq 5
+  res.body.total: gte 1
+  res.body.results: isArray
+}
+
+docs {
+  Stations whose label, town or river name has a word starting with each word of `q`, or
+  whose reference starts with `q`, best match first. `total` counts every match, before
+  `limit`. Against the test data, `wye` finds Wyebridge, then Ross-on-Wye.
+}

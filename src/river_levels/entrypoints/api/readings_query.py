@@ -9,7 +9,7 @@ a bad request never reaches the read model.
 import re
 from dataclasses import dataclass
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import Depends, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -23,6 +23,7 @@ from river_levels.entrypoints.api.date_range import (
     resolve_date_range,
 )
 from river_levels.entrypoints.api.dependencies import SettingsDep, TodayDep
+from river_levels.entrypoints.api.query_parameters import parameter_name_errors
 
 MAX_MEASURE_ID_LENGTH = 255
 QUERY_PARAMETERS = ("start", "end", "measure")
@@ -104,7 +105,7 @@ def daily_readings_query(
     be silently ignored; an unknown one is rejected so a misspelt ``start`` isn't silently the
     default range.
     """
-    name_errors = _parameter_name_errors(request.query_params.multi_items())
+    name_errors = parameter_name_errors(request.query_params.multi_items(), QUERY_PARAMETERS)
     if name_errors:
         raise RequestValidationError(name_errors)
     try:
@@ -122,39 +123,6 @@ def daily_readings_query(
         measure,
         relative_to_today=start is None and end is None,
     )
-
-
-def _parameter_name_errors(items: list[tuple[str, str]]) -> list[dict[str, Any]]:
-    """One error per repeated known parameter and per unknown parameter, in request order.
-
-    The ``loc`` names the parameter, as for any query error; no value is ever repeated.
-    """
-    errors: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    reported: set[str] = set()
-    for name, _ in items:
-        if name in reported:
-            continue
-        if name not in QUERY_PARAMETERS:
-            errors.append(
-                {
-                    "loc": ("query", name),
-                    "msg": "Unknown query parameter; expected start, end or measure",
-                    "type": "extra_forbidden",
-                }
-            )
-            reported.add(name)
-        elif name in seen:
-            errors.append(
-                {
-                    "loc": ("query", name),
-                    "msg": "must be given at most once",
-                    "type": "multiple_values",
-                }
-            )
-            reported.add(name)
-        seen.add(name)
-    return errors
 
 
 DailyReadingsQueryDep = Annotated[DailyReadingsQuery, Depends(daily_readings_query)]

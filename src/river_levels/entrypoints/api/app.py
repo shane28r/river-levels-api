@@ -15,8 +15,8 @@ from river_levels.adapters.database import (
 )
 from river_levels.config import Settings, get_settings
 from river_levels.entrypoints.api.problems import UnhandledErrorMiddleware, install_problem_handlers
-from river_levels.entrypoints.api.routes import health, stations
-from river_levels.views import SqlStationReadModel
+from river_levels.entrypoints.api.routes import health, search, stations
+from river_levels.views import CachedSearchIndex, SqlStationReadModel
 
 API_PREFIX = "/api/v1"
 
@@ -35,13 +35,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # One engine per process. Creating it opens no connection, so the app starts
         # (and /health answers) even when the database is down. The engine itself stays
         # here: routes only get the read-only session factory, the readiness check and the
-        # read model built on that factory.
+        # read model built on that factory, and the search index cache over that read model.
         engine = create_engine_from_settings(settings)
         try:
             session_factory = make_session_factory(engine)
             app.state.session_factory = session_factory
             app.state.database_check = make_database_check(engine)
-            app.state.station_read_model = SqlStationReadModel(session_factory)
+            read_model = SqlStationReadModel(session_factory)
+            app.state.station_read_model = read_model
+            # Loads nothing yet: the first search reads the stations.
+            app.state.station_search = CachedSearchIndex(
+                read_model, ttl_seconds=settings.search_index_ttl_seconds
+            )
             yield
         finally:
             engine.dispose()
@@ -65,4 +70,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(health.router)
     app.include_router(stations.router, prefix=API_PREFIX)
+    app.include_router(search.router, prefix=API_PREFIX)
     return app

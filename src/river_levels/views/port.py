@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from datetime import date, datetime
 
 from river_levels.domain.model import DailyReading
-from river_levels.views.dtos import StationDetail, StationSummary
+from river_levels.views.dtos import SearchableStation, StationDetail, StationSummary
 
 
 def check_date_range(start: date, end: date) -> None:
@@ -39,6 +39,14 @@ class StationReadModel(abc.ABC):
     def list_stations(self) -> Sequence[StationSummary]:
         """Every station, one per reference, ordered by reference.
 
+        Raises `ReadModelUnavailableError` if the data store can't be reached.
+        """
+
+    @abc.abstractmethod
+    def list_searchable_stations(self) -> Sequence[SearchableStation]:
+        """What the search needs from every station, one per reference, ordered by reference.
+
+        The same stations as `list_stations`: where two share a reference, the lowest id.
         Raises `ReadModelUnavailableError` if the data store can't be reached.
         """
 
