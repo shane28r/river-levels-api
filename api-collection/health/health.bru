@@ -13,8 +13,11 @@ get {
 assert {
   res.status: eq 200
   res.body.status: eq ok
+  res.body.version: matches ^\d+\.\d+\.\d+(-\d+)?$
 }
 
 docs {
   Liveness: the process is up. Never touches the database.
+
+  `version` is the package version, such as `0.1.0`, or the image's full version, such as `0.1.0-42`.
 }

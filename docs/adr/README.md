@@ -23,6 +23,7 @@ An accepted ADR is not edited to change its decision. A later decision gets a ne
 | [0004](0004-problem-details.md) | Problem Details for errors | Accepted |
 | [0005](0005-daily-readings-dates.md) | Daily readings take UTC dates | Accepted |
 | [0006](0006-search-in-memory-index.md) | Search an in-memory index, not the database | Accepted |
+| [0007](0007-image-tags-and-promotion.md) | Image tags, and promoting by hand | Accepted |
 | – | Imperative SQLAlchemy mapping over declarative | To be written |
 | – | Readings outside the `Station` aggregate's in-memory state | To be written |
 | – | Synchronous service layer and database access to start | To be written |

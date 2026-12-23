@@ -10,6 +10,7 @@ The full plan is in [docs/OVERVIEW.md](docs/OVERVIEW.md). Each feature is specif
 
 - [uv](https://docs.astral.sh/uv/). It installs Python 3.12 for you if needed.
 - `make`
+- [Docker](https://docs.docker.com/get-docker/), only to build the [Docker image](#docker-image)
 
 ## Quick start
 
@@ -44,6 +45,7 @@ Settings are read from environment variables prefixed with `RIVER_LEVELS_`, or f
 |---|---|---|
 | `RIVER_LEVELS_ENVIRONMENT` | `local` | `local`, `test` or `production` |
 | `RIVER_LEVELS_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `RIVER_LEVELS_BUILD_VERSION` | none | The version `/health` and the OpenAPI document report. Set inside the Docker image, so leave it alone; without it they report the version in `pyproject.toml` |
 | `RIVER_LEVELS_CORS_ORIGINS` | `["http://localhost:5173"]` | Origins allowed to call the API from a browser |
 | `RIVER_LEVELS_DATABASE_URL` | `postgresql+psycopg://localhost:5432/river_levels` | The PostgreSQL database to read. Kept secret in logs and reprs. A plain `postgresql://` URL works too |
 | `RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS` | `5` | How long a connection attempt waits before giving up |
@@ -343,6 +345,53 @@ docker exec <container> psql -U postgres -Atc "SELECT format('DROP DATABASE %I;'
 ```
 
 Check the list, then run the `DROP DATABASE` lines it prints.
+
+## Docker image
+
+### Build and run it
+
+```bash
+docker build --provenance=false --sbom=false --build-arg BUILD_VERSION=local -t river-levels-api .
+docker run --rm -p 8000:8000 \
+  -e RIVER_LEVELS_DATABASE_URL='postgresql://postgres:<password>@host.docker.internal:5432/river_levels' \
+  river-levels-api
+```
+
+It serves the API on port 8000, as a non-root user, and takes the settings under [Configuration](#configuration). Inside a container `localhost` is the container itself, so a database on your Mac is `host.docker.internal`. The image holds no `.env` file or password.
+
+`GET /health` shows which build is running, such as `"version": "0.1.0-42"`.
+
+### Tags
+
+Every merge to `main` that passes the checks publishes an ARM image to `river-levels/api` in Amazon ECR. Pull requests build and check the image, but don't publish it.
+
+| Tag | Moves? | Meaning |
+|---|---|---|
+| `0.1.0-42` | No | The version in `pyproject.toml`, and the CI run that built it. The one to quote and promote |
+| `sha-3f2a1c9` | No | The commit it was built from |
+| `latest` | On every merge | The newest build that passed the checks |
+| `stable` | Only by Promote | The build a server should run |
+
+The CI run's summary page lists the tags it published. Build numbers have gaps, because pull requests and branches use them too. See [ADR 0007](docs/adr/0007-image-tags-and-promotion.md).
+
+### Bump the version
+
+Change `version` in `pyproject.toml` in the pull request: patch for a fix, minor for a feature, major for a breaking API change. It must be three numbers. Then run `uv lock` and commit both files, because `uv.lock` records the version too and CI fails if they differ. If you forget to bump it, the build number still makes the tag new.
+
+### Promote and roll back
+
+1. On GitHub, open **Actions**, then **Promote**, then **Run workflow**.
+2. Leave the branch as `main`, type the version and build, such as `0.1.0-42`, and run it.
+
+`stable` moves to that image, with nothing rebuilt. The summary shows which version was `stable` before. To roll back, run it again with that one. An unknown version fails and leaves `stable` where it was.
+
+### GitHub settings
+
+| Setting | Where | Value |
+|---|---|---|
+| `AWS_ACCOUNT_ID` | **Settings → Secrets and variables → Actions**, as a repository secret | The 12-digit AWS account number |
+
+No AWS key is stored. GitHub logs in for a short time through a role that only this repository's `main` branch can use. The role and the image repository are set up in the separate `river-levels-infra` repository, which has to be applied first.
 
 ## Project layout
 

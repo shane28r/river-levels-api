@@ -44,7 +44,7 @@ ignore = ["ANN401"]
 
 [tool.ruff.lint.isort]
 # Test helpers are imported as tests.<folder>.<module>; keep them with the first-party imports.
-known-first-party = ["river_levels", "tests"]
+known-first-party = ["river_levels", "scripts", "tests"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -53,7 +53,7 @@ ban-relative-imports = "all"
 strict = true
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 # tests/ has no __init__.py files; resolve modules from these roots so names never clash.
 mypy_path = ["src", "."]
 explicit_package_bases = true
@@ -66,6 +66,8 @@ warn_required_dynamic_aliases = true
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
 testpaths = ["tests"]
+# So that tests can import scripts/, which is not part of the installed package.
+pythonpath = ["."]
 markers = ["integration: needs external services such as PostgreSQL"]
 filterwarnings = ["error"]
 

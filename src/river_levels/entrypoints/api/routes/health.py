@@ -4,7 +4,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
 
-from river_levels import __version__
 from river_levels.adapters.database import DatabaseCheck
 from river_levels.config import Settings
 from river_levels.entrypoints.api.schemas import HealthResponse, ReadinessResponse
@@ -25,7 +24,10 @@ def health(request: Request) -> HealthResponse:
     Never touches the database, so it answers even when the database is down.
     """
     settings: Settings = request.app.state.settings
-    return HealthResponse(status="ok", version=__version__, environment=settings.environment)
+    # The app's own version, so this and the OpenAPI document can't differ.
+    return HealthResponse(
+        status="ok", version=request.app.version, environment=settings.environment
+    )
 
 
 @router.get(

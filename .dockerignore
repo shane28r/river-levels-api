@@ -1,0 +1,9 @@
+# Leave everything out, then allow what the build needs. A .env file can't get in by accident.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+**/__pycache__
+**/.DS_Store
+**/.env*
