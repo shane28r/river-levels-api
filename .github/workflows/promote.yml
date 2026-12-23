@@ -1,0 +1,53 @@
+name: Promote
+
+# Moves the `stable` tag to an image that is already in Amazon ECR. Nothing is rebuilt.
+# To roll back, run it again with the older version.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version and build number to make stable, such as 1.4.0-42
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One promotion at a time, in order, with none dropped.
+concurrency:
+  group: promote
+  queue: max
+
+jobs:
+  promote:
+    name: Move stable
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Lets this job ask AWS for a short-lived login.
+      id-token: write
+    steps:
+      # AWS refuses the login from any other branch too. This gives a clearer message.
+      - name: Check this is the main branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Promote only works from the main branch. Choose main under 'Use workflow from'."
+          exit 1
+
+      - uses: actions/checkout@v7
+
+      - name: Log in to AWS
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/river-levels-github-images
+          aws-region: eu-west-2
+          mask-aws-account-id: true
+
+      # The version is typed by hand, so it is passed as a variable, never pasted into the
+      # command. `--` stops it being read as an option.
+      - name: Move stable
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/image_release.py promote --repository river-levels/api -- "$VERSION"

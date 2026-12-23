@@ -36,6 +36,8 @@ class Settings(BaseSettings):
 
     environment: Literal["local", "test", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # Set inside the Docker image, such as "1.4.0-42". None means the package version is used.
+    build_version: str | None = None
     cors_origins: list[str] = ["http://localhost:5173"]
     database_url: SecretStr = SecretStr(DEFAULT_DATABASE_URL)
     database_connect_timeout_seconds: int = Field(default=5, gt=0)
@@ -47,6 +49,12 @@ class Settings(BaseSettings):
     # How long a loaded search index is used before the next search reloads it.
     # 0 reloads on every search, which turns the cache off.
     search_index_ttl_seconds: int = Field(default=300, ge=0)
+
+    @field_validator("build_version", mode="after")
+    @classmethod
+    def _empty_build_version_is_not_set(cls, value: str | None) -> str | None:
+        """An image built without a version sets the variable to an empty string."""
+        return value or None
 
     @field_validator("database_url", mode="after")
     @classmethod

@@ -1,5 +1,9 @@
 name: CI
 
+# Don't rename this file. Image build numbers are this workflow's run number, and GitHub counts
+# runs per file name: a new name starts again from 1, and `latest` would stop moving until the
+# numbers caught up.
+
 on:
   push:
   pull_request:
@@ -7,8 +11,10 @@ on:
 permissions:
   contents: read
 
+# A new push cancels the run before it, except on main, where each run has its own group because
+# every merge must publish its image.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -75,3 +81,114 @@ jobs:
 
       - name: Integration tests
         run: make test-integration
+
+  # A push to a feature branch skips this: its pull request covers it.
+  image:
+    name: Build and check the Docker image
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    # The image is for ARM servers, and building it on ARM avoids slow emulation.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Work out the version
+        id: version
+        run: |
+          version=$(python3 scripts/image_release.py version --build "$GITHUB_RUN_NUMBER")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Without provenance and an SBOM, the result is one plain image rather than a list of them.
+      - name: Build the image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker build --provenance=false --sbom=false \
+            --build-arg BUILD_VERSION="$VERSION" --build-arg COMMIT="$GITHUB_SHA" \
+            --tag "river-levels-api:$VERSION" .
+
+      # There is no database here: the API starts and answers /health without one.
+      - name: Start it and check the version it reports
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker run --detach --name api --publish 8000:8000 "river-levels-api:$VERSION"
+          health=$(curl --silent --show-error --fail --max-time 5 \
+            --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8000/health)
+          echo "$health"
+          reported=$(jq --raw-output .version <<< "$health")
+          if [ "$reported" != "$VERSION" ]; then
+            echo "::error::/health reports version '$reported', not '$VERSION'."
+            exit 1
+          fi
+
+      - name: Show the container's logs
+        if: failure()
+        run: docker logs api
+
+      - name: Save the image
+        if: github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: docker save "river-levels-api:$VERSION" | gzip > image.tar.gz
+
+      # So that `publish` pushes exactly what was checked here.
+      - name: Keep it for the publish job
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          # A full re-run uploads it again.
+          overwrite: true
+
+  publish:
+    name: Publish the image to Amazon ECR
+    needs: [checks, integration, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    # One at a time, so that two runs can't both move `latest`, with none dropped.
+    concurrency:
+      group: publish
+      queue: max
+    permissions:
+      contents: read
+      # Lets this job, and no other here, ask AWS for a short-lived login.
+      id-token: write
+    env:
+      REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.eu-west-2.amazonaws.com
+      VERSION: ${{ needs.image.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get the checked image
+        uses: actions/download-artifact@v8
+        with:
+          name: image
+
+      - name: Load it
+        run: docker load --input image.tar.gz
+
+      - name: Log in to AWS
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/river-levels-github-images
+          aws-region: eu-west-2
+          mask-aws-account-id: true
+
+      - name: Log in to the registry
+        run: |
+          aws ecr get-login-password \
+            | docker login --username AWS --password-stdin "$REGISTRY"
+
+      - name: Push and tag it
+        run: |
+          python3 scripts/image_release.py publish "$VERSION" --commit "$GITHUB_SHA" \
+            --image "river-levels-api:$VERSION" --registry "$REGISTRY" \
+            --repository river-levels/api

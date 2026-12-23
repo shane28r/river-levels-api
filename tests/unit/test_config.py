@@ -9,6 +9,7 @@ from tests.helpers import SENSITIVE
 ENV_VARS = (
     "RIVER_LEVELS_ENVIRONMENT",
     "RIVER_LEVELS_LOG_LEVEL",
+    "RIVER_LEVELS_BUILD_VERSION",
     "RIVER_LEVELS_CORS_ORIGINS",
     "RIVER_LEVELS_DATABASE_URL",
     "RIVER_LEVELS_DATABASE_CONNECT_TIMEOUT_SECONDS",
@@ -32,6 +33,7 @@ def test_defaults_apply_when_no_environment_is_set() -> None:
 
     assert settings.environment == "local"
     assert settings.log_level == "INFO"
+    assert settings.build_version is None
     assert settings.cors_origins == ["http://localhost:5173"]
     assert settings.database_url.get_secret_value() == DEFAULT_DATABASE_URL
     assert settings.database_connect_timeout_seconds == 5
@@ -55,6 +57,18 @@ def test_invalid_value_fails_naming_the_setting(monkeypatch: pytest.MonkeyPatch)
 
     with pytest.raises(ValidationError, match="log_level"):
         Settings()
+
+
+def test_build_version_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_BUILD_VERSION", "1.4.0-42")
+
+    assert Settings().build_version == "1.4.0-42"
+
+
+def test_empty_build_version_counts_as_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RIVER_LEVELS_BUILD_VERSION", "")
+
+    assert Settings().build_version is None
 
 
 def test_get_settings_is_cached() -> None:

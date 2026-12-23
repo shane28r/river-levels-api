@@ -54,7 +54,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # No trailing-slash redirects: FastAPI's 307 carries an absolute URL that can point at
     # http:// behind a TLS-terminating proxy. "/api/v1/stations/" is a plain 404 problem instead.
     app = FastAPI(
-        title="River Levels API", version=__version__, lifespan=lifespan, redirect_slashes=False
+        title="River Levels API",
+        version=settings.build_version or __version__,
+        lifespan=lifespan,
+        redirect_slashes=False,
     )
     app.state.settings = settings
     install_problem_handlers(app)
