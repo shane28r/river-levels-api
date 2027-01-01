@@ -1,6 +1,6 @@
 # ADR 0002: Read the Java ingestor's schema
 
-**Status:** Accepted (2026-12-17)
+**Status:** Accepted (2026-12-17). [ADR 0008](0008-daily-maximums-table.md) adds one table that the ingestor doesn't create
 
 ## Context
 

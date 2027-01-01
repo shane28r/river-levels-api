@@ -1,4 +1,5 @@
-"""The PostgreSQL read model: plain SQL over the Java ingestor's tables.
+"""The PostgreSQL read model: plain SQL over the Java ingestor's tables,
+and over `daily_maximum`, which is worked out from them.
 
 Two statements: one for stations (the list, the search index and the lookup share it) and one
 for daily maxima.
@@ -8,7 +9,7 @@ The rules for what each row means live in `river_levels.views.mapping`.
 import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date
 from typing import Any
 
 from sqlalchemy import Row, bindparam, text
@@ -47,27 +48,23 @@ _STATIONS_ORDER = "ORDER BY s.station_reference, s.id, t.measure, t.id"
 LIST_STATIONS_SQL = _STATIONS_SELECT + _STATIONS_ORDER
 GET_STATION_SQL = _STATIONS_SELECT + "WHERE s.station_reference = :reference\n" + _STATIONS_ORDER
 
-# Both station ids must agree: r.station_id lets PostgreSQL use station_reading_station_id_index,
-# and t.station_id makes sure the measure is really this station's.
-# The day is grouped by its expression, not the `day` alias: in GROUP BY a bare name means an
-# input column first, so a `day` column added to either table would silently change the result.
+# Reads daily_maximum, which db/daily_maximums.sql creates and fills: one row per reading type and
+# UTC day. The rules for what counts as a reading are there, not here.
+# The max is still needed: two reading types of a station can share a measure id.
 # Measure ids are ordered with the "C" collation, the code point order Python sorts by, so the
 # result doesn't depend on the database's default collation (en_US.utf8 in the Docker image
 # ignores punctuation, so "a_x" would sort before "a-y").
 DAILY_MAX_SQL = """
-SELECT (r.time_stamp AT TIME ZONE 'UTC')::date AS day,
-       t.measure                               AS measure_id,
-       max(r.station_reading)                  AS max_value
-FROM public.station_reading AS r
-JOIN public.station_reading_type AS t ON t.id = r.station_reading_type_id
-WHERE r.station_id = :station_id
-  AND t.station_id = :station_id
+SELECT d.day            AS day,
+       t.measure        AS measure_id,
+       max(d.max_value) AS max_value
+FROM public.daily_maximum AS d
+JOIN public.station_reading_type AS t ON t.id = d.station_reading_type_id
+WHERE t.station_id = :station_id
   AND t.measure IN :measure_ids
-  AND r.time_stamp >= :from_ts
-  AND r.time_stamp <  :to_ts
-  AND r.station_reading NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)
-GROUP BY (r.time_stamp AT TIME ZONE 'UTC')::date, t.measure
-ORDER BY day, t.measure COLLATE "C"
+  AND d.day BETWEEN :start AND :end
+GROUP BY d.day, t.measure
+ORDER BY d.day, t.measure COLLATE "C"
 """
 
 _LIST_STATIONS = text(LIST_STATIONS_SQL)
@@ -118,8 +115,8 @@ class SqlStationReadModel(StationReadModel):
                 {
                     "station_id": station.station_id,
                     "measure_ids": measure_ids,
-                    "from_ts": datetime.combine(start, time.min, tzinfo=UTC),
-                    "to_ts": datetime.combine(end + timedelta(days=1), time.min, tzinfo=UTC),
+                    "start": start,
+                    "end": end,
                 },
             )
             return [DailyReading(row.day, row.measure_id, row.max_value) for row in rows]

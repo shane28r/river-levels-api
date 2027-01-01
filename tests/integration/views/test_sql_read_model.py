@@ -96,6 +96,12 @@ def insert_reading(
     )
 
 
+def refresh_daily_maxima(connection: Connection) -> None:
+    """Bring `daily_maximum` up to date with inserted readings, in the test's transaction."""
+    while connection.execute(text("SELECT public.add_next_daily_maximums()")).scalar_one():
+        pass
+
+
 def view_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [
         record.getMessage()
@@ -333,6 +339,7 @@ def test_nan_and_infinite_readings_are_ignored(
     connection: Connection, writable_read_model: SqlStationReadModel, value: str
 ) -> None:
     insert_reading(connection, 7201, 101, "2026-12-01 10:00:00+00", value)
+    refresh_daily_maxima(connection)
 
     assert writable_read_model.daily_max_readings("T1001", LEVEL_101, DEC_1, DEC_1) == [
         DailyReading(DEC_1, LEVEL_101, 0.90)
@@ -344,6 +351,7 @@ def test_a_reading_on_a_duplicate_type_row_counts_for_the_measure(
 ) -> None:
     insert_type(connection, 7101, 1, LEVEL_101)
     insert_reading(connection, 7202, 7101, "2026-12-02 08:00:00+00", "0.70")
+    refresh_daily_maxima(connection)
 
     assert writable_read_model.daily_max_readings("T1001", LEVEL_101, DEC_1, DEC_3) == [
         DailyReading(DEC_1, LEVEL_101, 0.90),
@@ -359,6 +367,7 @@ def test_a_duplicate_stations_readings_are_not_counted(
     insert_type(connection, 7104, 5, measure)
     insert_reading(connection, 7205, 7104, "2026-12-01 10:00:00+00", "9.0", station_id=5)
     insert_reading(connection, 7206, 401, "2026-12-01 11:00:00+00", "0.5", station_id=4)
+    refresh_daily_maxima(connection)
 
     assert writable_read_model.daily_max_readings("T1004", None, DEC_1, DEC_1) == [
         DailyReading(DEC_1, measure, 0.5)
@@ -387,6 +396,7 @@ def test_measure_ids_are_ordered_by_code_point_whatever_the_collation(
     for offset, measure in enumerate(["T1001-a_x", "T1001-a-y"]):
         insert_type(connection, 7105 + offset, 1, measure)
         insert_reading(connection, 7207 + offset, 7105 + offset, "2026-12-01 10:00:00+00", "0.1")
+    refresh_daily_maxima(connection)
 
     readings = writable_read_model.daily_max_readings("T1001", None, DEC_1, DEC_1)
     station = writable_read_model.get_station("T1001")
@@ -399,31 +409,19 @@ def test_measure_ids_are_ordered_by_code_point_whatever_the_collation(
 # Optional: performance guards
 
 
-def test_the_daily_query_uses_an_index_on_station_reading(connection: Connection) -> None:
-    indexes = set(
-        connection.execute(
-            text(
-                "SELECT indexname FROM pg_indexes "
-                "WHERE schemaname = 'public' AND tablename = 'station_reading'"
-            )
-        ).scalars()
-    )
+def test_the_daily_query_reads_only_the_small_table(connection: Connection) -> None:
     connection.execute(text("SET LOCAL enable_seqscan = off"))
     explain = text("EXPLAIN " + DAILY_MAX_SQL).bindparams(bindparam("measure_ids", expanding=True))
     plan = "\n".join(
         connection.execute(
             explain,
-            {
-                "station_id": 1,
-                "measure_ids": [LEVEL_101],
-                "from_ts": "2026-12-01T00:00:00+00:00",
-                "to_ts": "2026-12-04T00:00:00+00:00",
-            },
+            {"station_id": 1, "measure_ids": [LEVEL_101], "start": DEC_1, "end": DEC_3},
         ).scalars()
     )
 
-    used = {index for index in indexes if index in plan and not index.endswith("_pkey")}
-    assert used, plan
+    assert "daily_maximum_pkey" in plan, plan
+    # \b doesn't match before "_", so station_reading_type is allowed.
+    assert not re.search(r"\bstation_reading\b", plan), plan
 
 
 class _StatementCounter:
