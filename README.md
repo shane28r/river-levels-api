@@ -66,31 +66,37 @@ RIVER_LEVELS_DATABASE_URL=postgresql://postgres:<password>@localhost:5432/river_
 
 The API starts even when the database is down. `GET /health` reports that the process is up, and `GET /health/ready` returns 200 when the database answers and 503 when it doesn't.
 
-`db/schema.sql` is the ingestor's schema, dumped with `pg_dump --schema-only`. Don't edit it by hand: re-dump it with the command in its header when the Java entities change. `db/seed.sql` is small, hand-written test data; the comment at its top lists the awkward cases it covers.
+`db/schema.sql` is the ingestor's schema, dumped with `pg_dump --schema-only`. Don't edit it by hand: re-dump it with the command in its header when the Java entities change. `db/seed.sql` is small, hand-written test data; the comment at its top lists the awkward cases it covers. `db/daily_maximums.sql` adds the one table the ingestor doesn't create (see [Performance](#performance)).
 
 ## Read model
 
 Reads go through `river_levels.views`, not through repositories or the domain `Station` entity. `StationReadModel` is the port with four queries: `list_stations()`, `list_searchable_stations()`, `get_station(reference)` and `daily_max_readings(reference, measure_id, start, end)`. They return immutable DTOs (`StationSummary`, `SearchableStation`, `StationDetail`) built from the domain value objects, and domain `DailyReading`s. `SqlStationReadModel` runs them as plain SQL through the read-only session factory, and `tests.fakes.FakeStationReadModel` stands in for it in tests that don't need PostgreSQL. See [ADR 0003](docs/adr/0003-read-model-dtos.md).
 
-The queries work around the schema as it is: sentinels become `None`, a duplicated reference resolves to the station with the lowest `id`, the daily maximum is computed per measure on UTC days, and a reading counts only when its own `station_id` and its reading type's agree. Bad rows are logged as warnings on the `river_levels.views` logger and skipped, so one bad row never fails a query.
+The queries work around the schema as it is: sentinels become `None`, a duplicated reference resolves to the station with the lowest `id`, daily maximums are kept per measure and UTC day, and a reading counts only when its own `station_id` and its reading type's agree. Bad rows are logged as warnings on the `river_levels.views` logger and skipped, so one bad row never fails a query.
 
 ### Performance
 
-The daily query narrows to one station's readings through the existing `station_reading_station_id_index`, so its cost grows with the station's whole history, not the range asked for. This index makes it depend on the range alone. It is not created by this project, which doesn't own the schema; run it by hand on the live database (it doesn't block the ingestor's inserts):
+Working out daily maximums from every reading is too slow with years of data, so the daily query reads a small table, `daily_maximum`, with one row per measure per UTC day. `db/daily_maximums.sql` creates it and defines the refresh that fills it. See [ADR 0008](docs/adr/0008-daily-maximums-table.md).
+
+The API never fills the table. On the server, `river-levels-infra` refreshes it after each load. For a local database, run these after loading readings, as the login that owns the tables. The first run creates and fills the table, and may take a while:
 
 ```bash
-docker exec <container> psql -U postgres -d river_levels -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS station_reading_station_id_time_stamp_index ON public.station_reading (station_id, time_stamp) INCLUDE (station_reading_type_id, station_reading);"
+docker exec -i <container> psql -v ON_ERROR_STOP=1 -U postgres -d river_levels < db/daily_maximums.sql
 ```
-
-If a concurrent build fails part way, it leaves an `INVALID` index behind, and `IF NOT EXISTS` would then skip it on a rerun. Check with `\d public.station_reading`, and if the index is marked `INVALID`, drop it with `DROP INDEX CONCURRENTLY` and run the command again.
-
-To see which plan PostgreSQL picks for a station, run the daily query as the read model does (replace both `1`s with the station's `id`, and the measure with one of its measure ids):
 
 ```bash
-docker exec <container> psql -U postgres -d river_levels -c "EXPLAIN (ANALYZE, BUFFERS) SELECT (r.time_stamp AT TIME ZONE 'UTC')::date AS day, t.measure, max(r.station_reading) FROM public.station_reading r JOIN public.station_reading_type t ON t.id = r.station_reading_type_id WHERE r.station_id = 1 AND t.station_id = 1 AND t.measure IN ('<measure id>') AND r.time_stamp >= now() - interval '365 days' AND r.time_stamp < now() AND r.station_reading NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) GROUP BY (r.time_stamp AT TIME ZONE 'UTC')::date, t.measure ORDER BY day, t.measure COLLATE \"C\";"
+docker exec <container> psql -U postgres -d river_levels -c "CALL public.refresh_daily_maximums()" -c "VACUUM (ANALYZE) public.daily_maximum"
 ```
 
-Look for an index scan or bitmap index scan on `station_reading`, not a `Seq Scan`.
+Later runs only look at readings added since the last one. A refresh that is stopped carries on where it got to. Don't run one while readings are being loaded.
+
+**Fill the table before releasing a version of the API that reads it.** Without the table, daily readings answer with a `500`, and everything else works.
+
+If readings are ever changed or deleted, rebuild the table: empty it with this command, then refresh it as above. The graphs have gaps until that finishes.
+
+```bash
+docker exec <container> psql -U postgres -d river_levels -c "TRUNCATE public.daily_maximum" -c "UPDATE public.daily_maximum_progress SET last_reading_id = 0"
+```
 
 ## API
 
@@ -324,7 +330,7 @@ See [api-collection/README.md](api-collection/README.md) for opening it in the a
 
 ## Integration tests
 
-Integration tests live in `tests/integration/` and need a PostgreSQL server. Each run creates a database called `river_levels_test_<random>`, loads `db/schema.sql` and `db/seed.sql` into it, runs every test inside a transaction that is rolled back, and drops that database at the end. It never touches any other database, so it is safe to point at the server that holds your real data.
+Integration tests live in `tests/integration/` and need a PostgreSQL server. Each run creates a database called `river_levels_test_<random>`, loads `db/schema.sql`, `db/seed.sql` and `db/daily_maximums.sql` into it, runs every test inside a transaction that is rolled back, and drops that database at the end. The few tests that have to commit get a database of their own, made and dropped in the same way. It never touches any other database, so it is safe to point at the server that holds your real data.
 
 1. Set `RIVER_LEVELS_TEST_DATABASE_URL` in `.env` to a maintenance database on the server, such as `postgres`:
 

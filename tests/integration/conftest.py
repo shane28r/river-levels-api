@@ -2,12 +2,13 @@
 
 The server comes from ``RIVER_LEVELS_TEST_DATABASE_URL`` (environment or ``.env``), separate
 from the app's own database URL. Each run creates ``river_levels_test_<hex>`` on that server,
-loads ``db/schema.sql`` and ``db/seed.sql``, and drops that database, and only that one, at the
-end. Each test runs inside a transaction that is rolled back afterwards.
+loads ``db/schema.sql``, ``db/seed.sql`` and ``db/daily_maximums.sql``, and drops that database, and
+only that one, at the end. Each test runs inside a transaction that is rolled back afterwards.
 """
 
 import secrets
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import psycopg
@@ -104,12 +105,12 @@ def test_server_url() -> URL:
     return url
 
 
-@pytest.fixture(scope="session")
-def test_database_url(test_server_url: URL) -> Iterator[URL]:
+@contextmanager
+def _seeded_database(server_url: URL) -> Iterator[URL]:
     """Create a uniquely named database, load the schema and seed data, and drop it after."""
     name = f"{TEST_DATABASE_PREFIX}{secrets.token_hex(4)}"
     try:
-        with _connect(test_server_url, autocommit=True) as admin:
+        with _connect(server_url, autocommit=True) as admin:
             admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
         created = True
     except psycopg.errors.InsufficientPrivilege:
@@ -121,19 +122,37 @@ def test_database_url(test_server_url: URL) -> Iterator[URL]:
             "(ALTER ROLE <user> CREATEDB) or use a user that has it, such as postgres.",
             pytrace=False,
         )
-    database_url = test_server_url.set(database=name)
+    database_url = server_url.set(database=name)
     try:
         # The dump changes search_path for its own session, so load on a connection
         # that is closed straight afterwards.
         with _connect(database_url) as loader:
             load_sql_file(loader, DB_DIR / "schema.sql")
             load_sql_file(loader, DB_DIR / "seed.sql")
+            load_sql_file(loader, DB_DIR / "daily_maximums.sql")
+        # The procedure commits as it goes, so it can't run inside a transaction.
+        with _connect(database_url, autocommit=True) as refresher:
+            refresher.execute("CALL public.refresh_daily_maximums()")
         yield database_url.set(drivername="postgresql+psycopg")
     finally:
-        with _connect(test_server_url, autocommit=True) as admin:
+        with _connect(server_url, autocommit=True) as admin:
             admin.execute(
                 sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name))
             )
+
+
+@pytest.fixture(scope="session")
+def test_database_url(test_server_url: URL) -> Iterator[URL]:
+    """The seeded database the tests share. They must leave it as they found it."""
+    with _seeded_database(test_server_url) as url:
+        yield url
+
+
+@pytest.fixture
+def own_database_url(test_server_url: URL) -> Iterator[URL]:
+    """A seeded database for one test alone, for tests that have to commit their changes."""
+    with _seeded_database(test_server_url) as url:
+        yield url
 
 
 @pytest.fixture(scope="session")

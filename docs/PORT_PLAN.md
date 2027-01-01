@@ -68,9 +68,9 @@ The schema has no blocking problems, but these points shape the read queries:
 |---|---|
 | No unique constraint on `station.station_reference` or `station_reading_type.measure` | Look up by reference defensively: take the lowest `id`, and log if there is more than one |
 | Missing values stored as sentinels: typical range `-1`, lat/lon `0.0` (all columns NOT NULL) | Map those sentinels to `None` in the read model: `-1` on either bound drops the whole typical range, and `0.0` on either coordinate drops the whole location. The domain uses `TypicalRange | None` and `Location | None` |
-| `station_reading` holds `station_id` and the reading type, and they could disagree | Count a reading only when `station_reading.station_id` and its reading type's `station_id` agree. Filtering on `station_reading.station_id` lets the query use the existing index; a reading whose ids disagree is left out |
-| The `max_reading_per_day` view the Java API reads was made by hand in the database (no Java code defines it, and it isn't in `db/schema.sql`), and it takes the maximum across every measure at a station, mixing level, flow and different datums | Don't use the view. Compute the daily maximum **per measure** in the query |
-| Only index is on `station_reading.station_id` | The daily query narrows to one station through it. The missing `(station_id, time_stamp)` index (see the README's Performance section) makes it fast for any range; add it by hand or in the Alembic work |
+| `station_reading` holds `station_id` and the reading type, and they could disagree | Count a reading only when `station_reading.station_id` and its reading type's `station_id` agree. `db/daily_maximums.sql` applies this when it fills the table; a reading whose ids disagree is left out |
+| The `max_reading_per_day` view the Java API reads was made by hand in the database (no Java code defines it, and it isn't in `db/schema.sql`), and it takes the maximum across every measure at a station, mixing level, flow and different datums | Don't use the view. Work out the daily maximum **per measure**, in the `daily_maximum` table ([ADR 0008](adr/0008-daily-maximums-table.md)) |
+| Only index is on `station_reading.station_id` | Too slow for the daily query with the full data, so that reads the `daily_maximum` table instead. A raw readings endpoint would still need an index on `(station_id, time_stamp)` |
 | Duplicate readings are possible (no unique key on type plus timestamp) | The daily maximum is unaffected. Any raw readings endpoint must tolerate duplicates |
 | `station_reading.time_stamp` and both of its foreign keys are nullable | Skip readings with no timestamp or no reading type |
 
@@ -79,7 +79,7 @@ The schema has no blocking problems, but these points shape the read queries:
 1. Turn the `pg_dump --schema-only` output into a baseline migration.
 2. Run `alembic stamp head` on the live database, so the baseline is recorded without running.
 3. Set the Java ingestor's `spring.jpa.hibernate.ddl-auto` to `validate`, so only Alembic changes the schema.
-4. Then the first real migrations: unique constraints, the missing foreign key on `station_reading_type.station_id`, the `station_reading (station_id, time_stamp)` index (unless it was already added by hand), and a per-measure daily view if the numbers call for one.
+4. Then the first real migrations: unique constraints, the missing foreign key on `station_reading_type.station_id`, the `station_reading (station_id, time_stamp)` index if an endpoint needs it, and the `daily_maximum` table, which is created by `db/daily_maximums.sql` until then.
 
 Feature 2 keeps that dumped schema as a single SQL file, so this later move needs no rework.
 
@@ -152,7 +152,7 @@ Features 1 and 2 can run in parallel. Feature 5 builds on feature 4's shared HTT
 - **Scope:** read-only queries returning DTOs or domain value objects:
   - `list_stations()`: every station with its measures' parameter and qualifier, in one query. **Left join**, so stations with no measures still appear.
   - `get_station(reference)`: full detail and measures, or raises `StationNotFoundError`
-  - `daily_max_readings(reference, measure_id | None, start, end)`: daily maximum **per measure**, computed in SQL from `station_reading` joined through `station_reading_type`, not from the `max_reading_per_day` view
+  - `daily_max_readings(reference, measure_id | None, start, end)`: daily maximum **per measure**, read from the `daily_maximum` table since 2027-01-01 (at first computed from `station_reading` in the query), not from the `max_reading_per_day` view
   - Sentinel mapping and defensive reference lookup (section 3)
 - **Java sources:** `api/station/StationService.java`, `StationRepository.java`, `api/station_reading/StationReadingService.java`, `StationDailyReadingRepository.java`, `api/common/ReadOnlyRepository.java`. Tests: `StationServiceTest.java`, `StationReadingServiceTest.java`.
 - **Redesign:** Java runs one extra query per station in the list and uses an inner join that hides stations without measures. Don't copy either.
